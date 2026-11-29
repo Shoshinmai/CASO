@@ -4,7 +4,7 @@ import asyncio
 from typing import Any
 
 
-DEFAULT_TIMEOUT_SECONDS = 30
+DEFAULT_TIMEOUT_SECONDS = 120
 
 
 async def run_command(

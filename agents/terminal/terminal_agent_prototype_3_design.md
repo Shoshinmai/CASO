@@ -3643,7 +3643,7 @@ Exit condition: the model is usable by DenseIndex without importing EvidenceStor
 
 Implement local persistent LanceDB initialization, table creation, vector upsert, metadata construction, thread filtering, and cosine similarity search.
 
-Exit condition: SearchDocuments can be written and semantically searched within a thread.
+Exit condition: SearchDocuments can be written and semantically searched within a thread, the LanceDB dependency is declared for reproducible environment setup, and the database path is resolved from a stable repository/workspace identity so unrelated workspaces cannot share an Evidence index.
 
 ## R1.3-D — DenseIndexer Write Path
 
@@ -3868,11 +3868,10 @@ The dense index remains derived state, while authoritative Evidence remains owne
 ```
 R1.3-A  DenseIndex contract correction        COMPLETE
 R1.3-B  DenseSearchHit model                 COMPLETE
-R1.3-C  Persistent local LanceDB Dense Index  ← NEXT
-          └── repository/workspace scope
-          └── thread isolation
-          └── persistent table
-          └── cosine vector search
+R1.3-C  Persistent local LanceDB Dense Index  IN PROGRESS
+          ├── core upsert/search + thread filter + persistence tests: implemented
+          ├── LanceDB dependency declaration: missing from agents/terminal/requirements.txt
+          └── stable repository/workspace DB-path resolution + isolation test: remaining
 R1.3-D  DenseIndexer
 R1.3-E  DenseSemanticRetriever
 R1.3-F  Thread/scope filtering
@@ -3881,3 +3880,55 @@ R1.3-H  Dense retrieval tests
 ```
 
 R1.3-C implementation must preserve the repository/workspace boundary and must not introduce a PC-global Evidence database.
+
+
+---
+
+# 81. R1.3-C Implementation Validation
+
+**Status: IN PROGRESS — the LanceDB adapter and focused tests exist, but the repository/workspace storage boundary is not yet fully implemented or reproducible from the declared dependencies.**
+
+## 81.1 What the current implementation demonstrates
+
+The current `LanceDBDenseIndex` implementation provides:
+
+- persistent local LanceDB connection and table access;
+- idempotent document upsert keyed by `document_id`;
+- vector-dimension and finite-value validation;
+- cosine search with higher-is-better score mapping;
+- mandatory `thread_id` filtering at the dense-index query boundary;
+- bounded result count and sequential ranks.
+
+The focused `test_dense_lancedb.py` suite covers semantic ranking, result limits, thread isolation, idempotent upsert, persistence across index instances, empty-index search, and invalid inputs. The user reports that all tests pass in the local environment.
+
+## 81.2 Remaining blockers
+
+### A. Dependency declaration
+
+The current `agents/terminal/requirements.txt` does not declare `lancedb`. The adapter imports LanceDB directly, so a clean environment installed from the repository's declared Terminal Agent requirements is not guaranteed to be able to import or run it.
+
+Add and pin the selected LanceDB version in the Terminal Agent dependency manifest, then verify installation from that manifest. A locally installed package is not a substitute for a declared project dependency.
+
+### B. Repository/workspace database-path resolution
+
+`LanceDBConfig` accepts a caller-provided `db_path` and documents that it is expected to be repository/workspace scoped. `LanceDBDenseIndex` itself does not derive or validate that path from a stable repository/workspace identity. No factory/path resolver is currently wired into the retrieval subsystem.
+
+Consequently, the implementation can isolate two workspaces when callers deliberately pass different paths, but the code does not yet guarantee that normal callers will do so. The locked repository/workspace boundary is therefore a documented expectation, not yet an enforced construction path.
+
+### C. Missing workspace-isolation test
+
+The current tests use one `tmp_path` per test and prove thread isolation inside one database. They do not prove that two repository/workspaces resolve to separate persistent database paths and cannot retrieve each other's documents.
+
+Add a focused test at the path-resolution/factory boundary that creates two distinct workspace identities, writes semantically identical or overlapping documents to each, and proves each workspace's index returns only its own documents. Keep the existing thread-isolation test as a separate invariant.
+
+## 81.3 Completion gate
+
+R1.3-C must not be marked complete until all of the following are true:
+
+1. LanceDB is declared in `agents/terminal/requirements.txt` with the selected version pinned.
+2. A stable repository/workspace identity is mapped to a deterministic persistent database path by an explicit resolver or factory.
+3. The normal index-construction path uses that resolver rather than relying on callers to invent the correct path.
+4. A workspace-isolation test proves that separate workspaces cannot share or retrieve each other's Evidence index rows.
+5. The focused LanceDB tests pass after installing dependencies from the declared manifest.
+
+Until then, the current adapter is a working lower-level implementation, but R1.3-C remains in progress. R1.3-D should not begin until this completion gate is satisfied because its write path must construct the correctly scoped index.

@@ -3932,3 +3932,20 @@ R1.3-C must not be marked complete until all of the following are true:
 5. The focused LanceDB tests pass after installing dependencies from the declared manifest.
 
 Until then, the current adapter is a working lower-level implementation, but R1.3-C remains in progress. R1.3-D should not begin until this completion gate is satisfied because its write path must construct the correctly scoped index.
+
+
+---
+
+# 82. Resume Point — Remaining R1.3-C Work Before R1.3-D
+
+**Status: NOT STARTED — intentionally recorded as the next work item. Do not skip this checklist when resuming Prototype 3.**
+
+Complete the following in order before beginning R1.3-D (DenseIndexer):
+
+- [ ] **Declare the dependency:** add the selected, pinned LanceDB version to `agents/terminal/requirements.txt`.
+- [ ] **Implement workspace path resolution:** create an explicit deterministic resolver or factory that maps a stable repository/workspace identity to that workspace's persistent LanceDB database path.
+- [ ] **Use the resolver in normal construction:** ensure the ordinary DenseIndex construction path obtains its database path through the resolver; do not rely on each caller to supply an arbitrary path correctly.
+- [ ] **Prove workspace isolation:** add a test that creates two distinct repository/workspace identities, indexes overlapping or semantically similar content in each, and verifies that searches in either workspace cannot return the other's documents.
+- [ ] **Verify clean-environment reproducibility:** install the Terminal Agent dependencies from the declared requirements and run the focused LanceDB retrieval tests in that environment.
+
+**Completion rule:** keep R1.3-C marked IN PROGRESS until every checkbox above passes. Only then mark R1.3-C COMPLETE and proceed to R1.3-D. The existing thread-isolation test remains necessary; it does not replace the separate workspace-isolation test.

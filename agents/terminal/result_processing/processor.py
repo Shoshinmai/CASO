@@ -1,31 +1,16 @@
-from agents.terminal.result_processing.evidence.extractor import extract_evidence
-
-from agents.terminal.result_processing.memory_condenser import (
-    condense_memory,
+from agents.terminal.result_processing.artifact_policy import (
+    evaluate_artifact_candidate,
 )
-
+from agents.terminal.result_processing.evidence.extractor import extract_evidence
+from agents.terminal.result_processing.memory_condenser import condense_memory
 from agents.terminal.result_processing.models import (
     MemoryUpdateProposal,
     RuntimeProcessingResult,
 )
-
+from agents.terminal.result_processing.normalizer import normalize_result
 from agents.terminal.state import TerminalState
-
-from agents.terminal.result_processing.normalizer import (
-    normalize_result,
-)
-
-from agents.terminal.result_processing.artifact_policy import (
-    evaluate_artifact_candidate,
-)
-
-from agents.terminal.utils.memory_formatter import (
-    format_active_memory,
-)
-
-from agents.terminal.utils.normalized_result_formatter import (
-    format_normalized_result,
-)
+from agents.terminal.utils.memory_formatter import format_active_memory
+from agents.terminal.utils.normalized_result_formatter import format_normalized_result
 
 
 async def process_tool_result(
@@ -34,6 +19,7 @@ async def process_tool_result(
     tool_name: str,
     raw_result: dict,
     attempt: int = 1,
+    include_artifacts: bool = True,
 ) -> RuntimeProcessingResult:
     """
     Process a raw tool result through the Runtime Processing Pipeline.
@@ -77,6 +63,7 @@ async def process_tool_result(
         goal=state["goal"],
         normalized=normalized,
         artifact_decision=artifact_decision,
+        include_artifacts=include_artifacts,
     )
 
     # ==========================================================
@@ -93,14 +80,34 @@ async def process_tool_result(
     # than destroying the complete processing result.
     # ==========================================================
 
-    proposal = await condense_memory(
-        goal=state["goal"],
-        active_memory=format_active_memory(
-            state["active_memory"],
-        ),
-        formatted_observation=formatted_observation,
-        tool_name=normalized.context.tool_name,
-    )
+    try:
+
+        proposal = await condense_memory(
+            goal=state["goal"],
+            active_memory=format_active_memory(
+                state["active_memory"],
+            ),
+            formatted_observation=formatted_observation,
+            tool_name=normalized.context.tool_name,
+        )
+
+    except Exception as error:
+
+        # ------------------------------------------------------
+        # Condenser failure must degrade to an empty proposal.
+        #
+        # The normalized result and artifact decision produced
+        # above are still valid and must continue through the
+        # Runtime Processing Pipeline.
+        # ------------------------------------------------------
+
+        print(
+            "\n[MEMORY CONDENSER] "
+            "Condensation failed. Continuing without a memory "
+            f"update. Reason: {error}"
+        )
+
+        proposal = MemoryUpdateProposal()
 
     # ==========================================================
     # 5. Create Prototype 3 evidence
@@ -116,5 +123,6 @@ async def process_tool_result(
         normalized_result=normalized,
         artifact_decision=artifact_decision,
         memory_update=proposal,
+        formatted_observation=formatted_observation,
         evidence=evidence,
     )

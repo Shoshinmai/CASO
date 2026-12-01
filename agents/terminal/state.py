@@ -1,10 +1,11 @@
-from typing import Annotated, Literal, Optional, TypedDict
+from typing import Annotated, Any, Literal, Optional, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
-from agents.terminal.critics.integration import CriticRuntimeEvent
-from agents.terminal.models import (
+from critics.integration import CriticRuntimeEvent
+from critics.models import CriticOutput
+from models import (
     ActiveTaskMemory,
     ArtifactReference,
     EphemeralExecutionState,
@@ -15,11 +16,17 @@ from agents.terminal.models import (
     TaskContext,
     ThreadMemory,
 )
-from agents.terminal.result_processing.models import RuntimeProcessingResult
-from agents.terminal.runtime.models import RuntimeState
-from agents.terminal.runtime.plan_execution_outcome import PlanExecutionOutcome
-from agents.terminal.task_executor.models import ExecutionWorkflow
-from agents.terminal.task_plan.models import TaskPlan
+from observer.agentic_loop_observation_models import ObservationRecord, ToolResultRecord
+from output.models import AgentOutput
+from result_processing.models import RuntimeProcessingResult
+from runtime.models import RuntimeState
+from runtime.agentic_loop_critic_models import (
+    CriticConsultationState,
+)
+from runtime.agentic_loop_models import AgenticLoopDecision, AgenticLoopResult
+from runtime.plan_execution_outcome import PlanExecutionOutcome
+from task_executor.models import ExecutionWorkflow
+from task_plan.models import TaskPlan
 
 
 class TerminalState(TypedDict):
@@ -43,6 +50,22 @@ class TerminalState(TypedDict):
     ephemeral_execution_state: EphemeralExecutionState
     
     runtime_state: RuntimeState
+
+    # Agentic-loop state is task-scoped. Observations are factual records;
+    # critic dialogue/advice remains separate from those observations.
+    agentic_loop_decision: AgenticLoopDecision | None
+    agentic_loop_observations: list[ObservationRecord]
+    agentic_loop_tool_results: list[ToolResultRecord]
+    agentic_loop_critic_state: CriticConsultationState
+    agentic_loop_pending_tool_result: Any
+    agentic_loop_pending_tool_result_sequence: int | None
+    agentic_loop_critic_active: bool
+    agentic_loop_recent_actions: list[str]
+    agentic_loop_decisions_made: int
+    agentic_loop_critic_responses_received: int
+    agentic_loop_result: AgenticLoopResult | None
+
+    concurrent_execution: bool
     
     task_plan: TaskPlan | None
     
@@ -51,7 +74,15 @@ class TerminalState(TypedDict):
     execution_workflow: ExecutionWorkflow | None
     
     critic_runtime_event: CriticRuntimeEvent | None
+    
+    critic_output: CriticOutput | None
+    
+    critic_rejection: list[str] | None
+    
+    agent_output: AgentOutput | None
 
+    workspace: str | None
+    
     # ==========================================================
     # GRAPH / TOOL PROTOCOL
     # ==========================================================

@@ -1,19 +1,25 @@
 # import google.generativeai as genai
 
+import asyncio
 import json
 import re
 import os
+import sys
+from contextvars import ContextVar
+from functools import lru_cache
 from typing import Any, Optional
 
 from dotenv import load_dotenv
-from langchain_core.messages import HumanMessage
-from langchain_nvidia_ai_endpoints import ChatNVIDIA
+import openai
+from langchain_core.messages import AIMessageChunk
 from langchain_ollama import ChatOllama
 from langchain_groq import ChatGroq
+from langchain_core.outputs import ChatGenerationChunk
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.exceptions import OutputParserException
+from langchain_openai import ChatOpenAI
 
-from agents.terminal.tools import TOOLS
+from tools import TOOLS
 
 import requests
 from tenacity import (
@@ -27,39 +33,265 @@ from tenacity import (
 load_dotenv()
 
 
+def force_utf8_console() -> None:
+    """Make console output tolerate model text outside the local codepage.
+
+    Windows shells default to cp1252, so a single emoji or arrow in streamed
+    model output otherwise raises UnicodeEncodeError and kills the run
+    mid-stream. Streams differ across launchers (redirected pipes, IDE
+    runners, pytest capture) and some expose no ``reconfigure`` at all, so a
+    stream that cannot be adjusted is left alone rather than allowed to break
+    the run.
+    """
+
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
+force_utf8_console()
+
+
+StreamListener = Any
+_stream_listener: ContextVar[StreamListener | None] = ContextVar(
+    "tia_stream_listener",
+    default=None,
+)
+
+
+def set_stream_listener(listener: StreamListener | None):
+    return _stream_listener.set(listener)
+
+
+def reset_stream_listener(token) -> None:
+    _stream_listener.reset(token)
+
+
+# =============================================================
+# OMNIROUTE OPENAI-COMPATIBLE CLIENT
+# =============================================================
+
+
+_OMNIROUTE_DEFAULT_BASE_URL = "http://127.0.0.1:20128/v1"
+
+
+def _omniroute_base_url() -> str:
+    """Return the chat-completions base URL expected by OmniRoute."""
+
+    base_url = os.getenv(
+        "OMNIROUTE_BASE_URL",
+        _OMNIROUTE_DEFAULT_BASE_URL,
+    ).rstrip("/")
+
+    return base_url if base_url.endswith("/v1") else f"{base_url}/v1"
+
+
+@lru_cache(maxsize=8)
+def _parse_omniroute_model_map(raw_model_map: str) -> dict[str, str]:
+    """Decode and validate ``OMNIROUTE_MODEL_MAP``.
+
+    Cached on the raw string so the map is parsed once per distinct
+    configuration instead of on every request.
+    """
+
+    if not raw_model_map:
+        return {}
+
+    try:
+        model_map = json.loads(raw_model_map)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            "OMNIROUTE_MODEL_MAP must be a JSON object mapping TIA model "
+            "IDs to OmniRoute model IDs, for example "
+            '{"openai/gpt-oss-20b": "cfp/openai/gpt-oss-20b"}. '
+            f"JSON decode failed: {error}"
+        ) from error
+
+    if not isinstance(model_map, dict):
+        raise ValueError(
+            "OMNIROUTE_MODEL_MAP must be a JSON object mapping TIA model "
+            "IDs to OmniRoute model IDs, for example "
+            '{"openai/gpt-oss-20b": "cfp/openai/gpt-oss-20b"}.'
+        )
+
+    return model_map
+
+
+# Model IDs already announced as unmapped, so a long run warns once per model
+# instead of on every request.
+_UNMAPPED_MODEL_WARNED: set[str] = set()
+
+
+def _omniroute_model(model: str) -> str:
+    """Map legacy TIA model names to explicit OmniRoute targets when configured.
+
+    TIA's existing call sites already use provider-prefixed model IDs (for
+    example ``nvidia/nemotron-...``).  Passing those IDs through keeps each
+    role on its intended provider.  ``OMNIROUTE_MODEL_MAP`` is an optional JSON
+    object for deployments whose provider catalog uses different IDs; a map
+    value may also be a configured OmniRoute combo/auto route.
+    """
+    
+    # OmniRoute routing aliases must pass through unchanged.
+    if model.strip().lower() in {"auto", "auto/fast"}:
+        return model.strip()
+
+    model_map = _parse_omniroute_model_map(
+        os.getenv("OMNIROUTE_MODEL_MAP", "")
+    )
+
+    if model not in model_map and model not in _UNMAPPED_MODEL_WARNED:
+        _UNMAPPED_MODEL_WARNED.add(model)
+        print(
+            f"\n⚠️ [OmniRoute] No OMNIROUTE_MODEL_MAP entry for {model!r}; "
+            "sending the raw ID. Add a mapping in .env if OmniRoute rejects "
+            "it (TIA's catalog uses mapped targets such as "
+            '"cfp/openai/gpt-oss-20b").'
+        )
+
+    mapped_model = model_map.get(model, model)
+    if not isinstance(mapped_model, str) or not mapped_model.strip():
+        raise ValueError(
+            f"OMNIROUTE_MODEL_MAP entry for {model!r} must be a non-empty string."
+        )
+
+    return mapped_model.strip()
+
+
+def _omniroute_reasoning_content(delta: dict[str, Any]) -> str:
+    """Extract reasoning emitted by the common OpenAI-compatible shapes."""
+
+    reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+    if isinstance(reasoning, str):
+        return reasoning
+
+    details = delta.get("reasoning_details")
+    if not isinstance(details, list):
+        return ""
+
+    return "".join(
+        detail.get("text", "")
+        for detail in details
+        if isinstance(detail, dict)
+    )
+
+
+def _omniroute_api_key() -> str:
+    """Bearer token expected by the local OmniRoute gateway."""
+
+    return (
+        os.getenv("OMNIROUTE_API_KEY")
+        or os.getenv("OPENAI_API_KEY")
+        or "omniroute"
+    )
+
+
+class _OmniRouteChatOpenAI(ChatOpenAI):
+    """ChatOpenAI that keeps OmniRoute's non-standard reasoning fields.
+
+    ChatOpenAI only extracts fields defined by the official OpenAI
+    specification, so ``reasoning_content``/``reasoning``/``reasoning_details``
+    from reasoning models behind the gateway would be dropped and the live
+    thinking stream would go silent. Subclassing leaves every other behaviour
+    (callbacks -> LangSmith tracing, tool calling, retries) untouched.
+    """
+
+    def _convert_chunk_to_generation_chunk(
+        self,
+        chunk: dict,
+        default_chunk_class: type,
+        base_generation_info: dict | None,
+    ) -> ChatGenerationChunk | None:
+        generation_chunk = super()._convert_chunk_to_generation_chunk(
+            chunk,
+            default_chunk_class,
+            base_generation_info,
+        )
+
+        if generation_chunk is None:
+            return None
+
+        choices = chunk.get("choices") or []
+        delta = (choices[0].get("delta") or {}) if choices else {}
+
+        reasoning = _omniroute_reasoning_content(delta)
+        if reasoning and isinstance(generation_chunk.message, AIMessageChunk):
+            generation_chunk.message.additional_kwargs["reasoning_content"] = (
+                reasoning
+            )
+
+        return generation_chunk
+
+
+def _omniroute_chat(
+    model: str,
+    *,
+    temperature: float = 0.2,
+    timeout: float = 60,
+    stream_timeout: float = 600,
+    top_p: float = 0.95,
+    max_completion_tokens: int = 16384,
+) -> ChatOpenAI:
+    """Build a ChatOpenAI client wired to the local OmniRoute gateway.
+
+    ``timeout`` is the HTTP read budget, which must be far larger for
+    streaming than for a plain request because a reasoning model can stay
+    silent while it works; ``stream_timeout`` is the silence allowed between
+    two streamed chunks. SDK-level retries are disabled so the tenacity
+    wrapper around ``_aexecute_nvidia_call`` stays the single retry layer and
+    its restart banner keeps matching the restarted output.
+    """
+
+    return _OmniRouteChatOpenAI(
+        name=f"omniroute/{model}",
+        model=_omniroute_model(model),
+        base_url=_omniroute_base_url(),
+        api_key=_omniroute_api_key(),
+        temperature=temperature,
+        top_p=top_p,
+        max_tokens=max_completion_tokens,
+        timeout=timeout,
+        stream_chunk_timeout=stream_timeout,
+        stream_usage=False,
+        max_retries=0,
+    )
+
+
 # ==============================================================
 # LLM CALL HELPERS
 # ==============================================================
 
 
-def call_groq(
-    prompt: str,
-    subagent=False,
-    state_model=None,
-) -> str:
+# def call_groq(
+#     prompt: str,
+#     subagent=False,
+#     state_model=None,
+# ) -> str:
 
-    llm = ChatGroq(
-        model="groq/compound-mini",
-        temperature=1.0,
-        max_tokens=1024,
-    )
+#     llm = ChatGroq(
+#         model="groq/compound-mini",
+#         temperature=1.0,
+#         max_tokens=1024,
+#     )
 
-    if subagent:
-        structured_llm = llm.with_structured_output(
-            state_model
-        )
+#     if subagent:
+#         structured_llm = llm.with_structured_output(
+#             state_model
+#         )
 
-        action = structured_llm.invoke(
-            [HumanMessage(content=prompt)]
-        )
+#         action = structured_llm.invoke(
+#             [HumanMessage(content=prompt)]
+#         )
 
-        return action
+#         return action
 
-    res = llm.invoke(
-        [HumanMessage(content=prompt)]
-    )
+#     res = llm.invoke(
+#         [HumanMessage(content=prompt)]
+#     )
 
-    return res.content
+#     return res.content
 
 
 # ==============================================================
@@ -161,7 +393,7 @@ def _extract_balanced_json_candidates(
 
     Unlike:
 
-        re.search(r"(\{.*})", ...)
+        re.search(r"({.*})", ...)
 
     this parser understands:
         - nested objects
@@ -711,6 +943,7 @@ async def _stream_llm_response(
     llm,
     prompt: str,
     show_reasoning: bool = True,
+    model_label: str = "model",
 ) -> str:
     """
     Stream an LLM response live while accumulating the final
@@ -718,37 +951,65 @@ async def _stream_llm_response(
     """
 
     full_content = ""
+    tagged_reasoning = ""
+    listener = _stream_listener.get()
+
+    if listener is not None:
+        listener("started", model_label, "")
 
     async for chunk in llm.astream(
         prompt
     ):
 
-        reasoning_chunk = (
-            chunk.additional_kwargs.get(
-                "reasoning_content"
-            )
-        )
+        additional_kwargs = getattr(chunk, "additional_kwargs", {}) or {}
+        reasoning_chunk = additional_kwargs.get("reasoning_content")
+        if not reasoning_chunk:
+            reasoning_chunk = getattr(chunk, "reasoning_content", None)
 
         if (
             show_reasoning
             and reasoning_chunk
         ):
-
             print(
                 reasoning_chunk,
                 end="",
                 flush=True,
             )
+            if listener is not None:
+                listener("chunk", model_label, str(reasoning_chunk))
 
-        if chunk.content:
+        content = getattr(chunk, "content", "") or ""
+        if isinstance(content, list):
+            content = "".join(
+                item.get("text", "") if isinstance(item, dict) else str(item)
+                for item in content
+            )
+
+        if content:
+
+            tagged_reasoning += content
+            for match in re.finditer(
+                r"<(?:think|thinking|reasoning)>(.*?)</(?:think|thinking|reasoning)>",
+                tagged_reasoning,
+                flags=re.DOTALL | re.IGNORECASE,
+            ):
+                if listener is not None and match.group(1).strip():
+                    listener("chunk", model_label, match.group(1).strip())
+                tagged_reasoning = tagged_reasoning[match.end():]
+
+            if len(tagged_reasoning) > 4096:
+                tagged_reasoning = tagged_reasoning[-4096:]
 
             print(
-                chunk.content,
+                content,
                 end="",
                 flush=True,
             )
 
-            full_content += chunk.content
+            full_content += content
+
+    if listener is not None:
+        listener("finished", model_label, "")
 
     return full_content
 
@@ -758,6 +1019,136 @@ async def _stream_llm_response(
 # ==============================================================
 
 
+class OllamaMemoryError(Exception):
+    """Raised when llama-server cannot allocate memory while loading a model
+    and the automatic recovery sequence was exhausted."""
+
+
+_MEMORY_ERROR_PATTERNS = (
+    "out of memory",
+    "out-of-memory",
+    "failed to allocate",
+    "unable to allocate",
+    "alloc_tensor_range",
+    "cuda_host",
+    "llama_memory",
+)
+
+
+def _is_memory_error(message: str) -> bool:
+    lowered = message.lower()
+    return any(pattern in lowered for pattern in _MEMORY_ERROR_PATTERNS)
+
+
+def _is_connection_error(message: str) -> bool:
+    return (
+        "All connection attempts failed" in message
+        or "Connection refused" in message
+        or "ConnectError" in message
+        or "connect_error" in message
+    )
+
+
+_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+
+
+def _unload_ollama_models() -> int:
+    """Ask the local Ollama server to unload every loaded model to free RAM/VRAM."""
+    try:
+        tags = requests.get(f"{_OLLAMA_BASE_URL}/api/tags", timeout=5).json()
+        count = 0
+        for model in tags.get("models", []):
+            name = model.get("name")
+            if not name:
+                continue
+            try:
+                requests.post(
+                    f"{_OLLAMA_BASE_URL}/api/generate",
+                    json={"model": name, "keep_alive": 0},
+                    timeout=30,
+                )
+                count += 1
+            except Exception:
+                continue
+        return count
+    except Exception:
+        return 0
+
+
+async def _recover_from_ollama_memory_error(
+    prompt: str,
+    model: str,
+    subagent: bool,
+    state_model: Any,
+    tool: bool,
+) -> str:
+    """Recover from a llama-server out-of-memory failure by freeing memory and
+    retrying with progressively reduced resource settings, so the agent run
+    is not interrupted."""
+
+    print(
+        "\n[TIA] llama-server reported out-of-memory during model load -- "
+        "starting automatic recovery...\n"
+    )
+
+    last_error: Exception | None = None
+
+    unloaded = await asyncio.to_thread(_unload_ollama_models)
+    await asyncio.sleep(2)
+    print(
+        f"[TIA] Recovery 1/3: unloaded {unloaded} model(s) to free memory, "
+        "retrying with original settings...\n"
+    )
+    try:
+        return await _execute_ollama_call(prompt, model, subagent, state_model, tool)
+    except Exception as retry_error:
+        last_error = retry_error
+        if not _is_memory_error(str(retry_error)):
+            raise
+
+    print(
+        "[TIA] Recovery 2/3: retrying with num_gpu=0, num_ctx=8192 "
+        "(CPU-only, reduced context)...\n"
+    )
+    try:
+        return await _execute_ollama_call(
+            prompt, model, subagent, state_model, tool, num_gpu=0, num_ctx=8192
+        )
+    except Exception as retry_error:
+        last_error = retry_error
+        if not _is_memory_error(str(retry_error)):
+            raise
+
+    print(
+        "[TIA] Recovery 3/3: retrying with num_gpu=0, num_ctx=4096 "
+        "(CPU-only, minimal context)...\n"
+    )
+    try:
+        return await _execute_ollama_call(
+            prompt, model, subagent, state_model, tool, num_gpu=0, num_ctx=4096
+        )
+    except Exception as retry_error:
+        last_error = retry_error
+        if not _is_memory_error(str(retry_error)):
+            raise
+
+    raise OllamaMemoryError(
+        "llama-server out-of-memory persists after automatic recovery "
+        "(models unloaded + num_gpu/num_ctx downgrades). "
+        "Free host RAM/VRAM or switch to a smaller model."
+    ) from last_error
+
+
+@retry(
+    retry=retry_if_exception_type(ConnectionError),
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(
+        multiplier=1,
+        min=2,
+        max=6,
+    ),
+    reraise=True,
+)
 async def call_ollama(
     prompt: str,
     model: str,
@@ -766,22 +1157,56 @@ async def call_ollama(
     tool=False,
 ) -> str:
 
-    local_model = (
-        model
-        if (
-            "nvidia" not in model.lower()
-            and "gpt" not in model.lower()
+    try:
+
+        return await _execute_ollama_call(
+            prompt,
+            model,
+            subagent,
+            state_model,
+            tool,
         )
-        else "deepseek-r1:8b"
+
+    except Exception as e:
+
+        message = str(e)
+
+        if _is_connection_error(message):
+            raise ConnectionError(
+                "Ollama is not reachable at http://127.0.0.1:11434 -- "
+                "restart run_tia.ps1 (it auto-starts Ollama) "
+                "or run 'ollama serve' manually."
+            ) from e
+
+        if not _is_memory_error(message):
+            raise
+
+    return await _recover_from_ollama_memory_error(
+        prompt,
+        model,
+        subagent,
+        state_model,
+        tool,
     )
 
+
+async def _execute_ollama_call(
+    prompt: str,
+    model: str,
+    subagent=False,
+    state_model=None,
+    tool=False,
+    num_ctx: int = 16352,
+    num_gpu: int = 99,
+) -> str:
+
     llm = ChatOllama(
-        model=local_model,
+        model=model.lower(),
         temperature=0.0,
-        num_ctx=16352,
+        num_ctx=num_ctx,
         num_predict=2048,
-        num_gpu=99,
-        low_vram=True,
+        num_gpu=num_gpu,
+        # low_vram=True,
         keep_alive=0,
         reasoning=False,
     )
@@ -804,7 +1229,7 @@ async def call_ollama(
         )
 
         print(
-            f"\n🧠 [{local_model}] "
+            f"\n🧠 [{model}] "
             "Thinking process started:\n"
         )
 
@@ -813,6 +1238,7 @@ async def call_ollama(
                 llm=llm,
                 prompt=structured_prompt,
                 show_reasoning=True,
+                model_label=model,
             )
         )
 
@@ -832,17 +1258,17 @@ async def call_ollama(
     # Tool-enabled invocation
     # ----------------------------------------------------------
 
-    if tool:
+    # if tool:
 
-        res = await llm.ainvoke(
-            prompt
-        )
+    #     res = await llm.ainvoke(
+    #         prompt
+    #     )
 
-        print(
-            f"\nFULL CONTENT--> {res}\n"
-        )
+    #     print(
+    #         f"\nFULL CONTENT--> {res}\n"
+    #     )
 
-        return res
+    #     return res
 
     # ----------------------------------------------------------
     # Standard streamed output
@@ -852,6 +1278,7 @@ async def call_ollama(
         llm=llm,
         prompt=prompt,
         show_reasoning=True,
+        model_label=model,
     )
 
 
@@ -860,9 +1287,24 @@ async def call_ollama(
 # ==============================================================
 
 
+def _log_omniroute_retry(retry_state) -> None:
+    """Announce a retry so restarted stream output is not mistaken for a
+    continuation of the previous attempt."""
+
+    error = retry_state.outcome.exception()
+    print(
+        "\n🔄 [OmniRoute] Transient transport failure on "
+        f"attempt {retry_state.attempt_number}. Retrying... "
+        f"Reason: {error}"
+    )
+
+
 @retry(
     retry=retry_if_exception_type(
-        requests.exceptions.ReadTimeout
+        (
+            openai.APIConnectionError,
+            TimeoutError,
+        )
     ),
     stop=stop_after_attempt(2),
     wait=wait_exponential(
@@ -870,6 +1312,7 @@ async def call_ollama(
         min=2,
         max=6,
     ),
+    before_sleep=_log_omniroute_retry,
     reraise=True,
 )
 async def _aexecute_nvidia_call(
@@ -880,12 +1323,13 @@ async def _aexecute_nvidia_call(
     tool,
 ):
 
-    llm = ChatNVIDIA(
-        model=model,
-        temperature=0.2,
-        timeout=60,
-        top_p=0.95,
-        max_completion_tokens=16384,
+    stream_llm = _omniroute_chat(
+        model,
+        timeout=600,
+    )
+
+    invoke_llm = _omniroute_chat(
+        model,
     )
 
     # ----------------------------------------------------------
@@ -911,9 +1355,10 @@ async def _aexecute_nvidia_call(
 
         full_content = (
             await _stream_llm_response(
-                llm=llm,
+                llm=stream_llm,
                 prompt=structured_prompt,
                 show_reasoning=True,
+                model_label=model,
             )
         )
 
@@ -925,7 +1370,7 @@ async def _aexecute_nvidia_call(
         return await _robust_pydantic_parse_async(
             parser=parser,
             raw_content=full_content,
-            llm_instance=llm,
+            llm_instance=invoke_llm,
             original_prompt=structured_prompt,
         )
 
@@ -935,7 +1380,7 @@ async def _aexecute_nvidia_call(
 
     if tool:
 
-        llm_with_tools = llm.bind_tools(
+        llm_with_tools = invoke_llm.bind_tools(
             TOOLS
         )
 
@@ -948,10 +1393,16 @@ async def _aexecute_nvidia_call(
     # ----------------------------------------------------------
 
     return await _stream_llm_response(
-        llm=llm,
+        llm=stream_llm,
         prompt=prompt,
         show_reasoning=True,
+        model_label=model,
     )
+
+
+_OMNIROUTE_FALLBACK_MODEL = (
+    os.getenv("OMNIROUTE_FALLBACK_MODEL", "auto").strip() or "auto"
+)
 
 
 async def call_nvidia(
@@ -960,7 +1411,15 @@ async def call_nvidia(
     subagent=False,
     state_model=None,
     tool=False,
+    *,
+    allow_fallback: bool = True,
 ):
+    """Run a prompt through OmniRoute, degrading to a fallback model once.
+
+    Failures that are not provider failures -- malformed model output or an
+    invalid OMNIROUTE_MODEL_MAP -- are re-raised instead of being disguised
+    as transport errors, so a bad schema never looks like a network problem.
+    """
 
     try:
 
@@ -972,30 +1431,30 @@ async def call_nvidia(
             tool,
         )
 
+    except (OutputParserException, ValueError):
+        raise
+
     except Exception as e:
 
+        if not allow_fallback or model == _OMNIROUTE_FALLBACK_MODEL:
+            print(
+                f"\n❌ [OmniRoute Error] '{model}' failed and no further "
+                f"fallback is available. Reason: {e}"
+            )
+            raise
+
         print(
-            "\n⚠️ [NVIDIA Error/Timeout] "
-            "Swapping to local Ollama execution... "
+            "\n⚠️ [OmniRoute Call Failed] "
+            f"'{model}' failed. Swapping to "
+            f"'{_OMNIROUTE_FALLBACK_MODEL}'... "
             f"Reason: {e}"
         )
 
-        fallback_local_model = (
-            "openai/gpt-oss-20b"
-            # "freehuntx/qwen3-coder:8b"
-        )
-
-        # ------------------------------------------------------
-        # INTENTIONALLY PRESERVED
-        #
-        # The fallback behavior below is left exactly as the
-        # existing implementation intentionally defines it.
-        # ------------------------------------------------------
-
         return await call_nvidia(
             prompt=prompt,
-            model=fallback_local_model,
+            model=_OMNIROUTE_FALLBACK_MODEL,
             subagent=subagent,
             state_model=state_model,
             tool=tool,
+            allow_fallback=False,
         )

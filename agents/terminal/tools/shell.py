@@ -1,12 +1,13 @@
 from langchain_core.tools import tool
 
 from agents.terminal.tools.command_runner import run_command
+from agents.terminal.utils.location_resolver import get_workspace_root
 
 
 @tool
 async def run_terminal(command: str) -> dict:
     """
-    Execute exactly one Windows terminal command asynchronously.
+    Execute exactly one terminal command asynchronously.
 
     This is the fallback terminal capability of the Terminal Agent.
 
@@ -16,12 +17,20 @@ async def run_terminal(command: str) -> dict:
     The command may be read-only or modifying depending on the
     current objective.
 
+    Shell syntax:
+    - Commands run in bash (POSIX syntax): single quotes, pipes,
+      redirection, && chaining and globbing all work.
+    - Do not use cmd.exe builtins such as dir, cls, type or copy.
+    - Prefer bash builtins and standard POSIX utilities.
+
     Command rules:
     - Exactly one command.
     - Never chain commands.
     - Do not use && or ||.
     - Do not use multiple independent commands.
     - The command must directly contribute to the current objective.
+    - Output must be plain text or JSON. Do not attempt to modify
+      agent memory, plans or runtime state through this capability.
 
     Returns:
         success
@@ -30,7 +39,10 @@ async def run_terminal(command: str) -> dict:
         return_code
     """
 
-    result = await run_command(command)
+    result = await run_command(
+        command,
+        working_directory=get_workspace_root(),
+    )
 
     return_code = result.get(
         "return_code",

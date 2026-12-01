@@ -155,9 +155,23 @@ def format_task_plan(
 
     for task in task_plan.tasks:
         sections.append(f"- [{task.status.value}] {task.objective}")
+        sections.append(f"  id: {task.task_id}")
 
         if task.dependencies:
             sections.append(f"  depends on: {', '.join(task.dependencies)}")
+
+        if task.success_criteria:
+            sections.append("  success criteria:")
+            for criterion in task.success_criteria:
+                sections.append(f"    - {criterion}")
+            sections.append(
+                "  confirmed by critic: " f"{'yes' if task.confirmed else 'no'}"
+            )
+
+        if task.evidence:
+            sections.append("  evidence:")
+            for entry in task.evidence:
+                sections.append(f"    - {entry}")
 
     return "\n".join(sections)
 
@@ -184,8 +198,7 @@ def format_execution_summary(
                     f"- Outcome: {attempt.outcome or 'None'}",
                     f"- Error: {attempt.error or 'None'}",
                     (
-                        f"- Artifacts: "
-                        f"{', '.join(attempt.artifact_ids)}"
+                        f"- Artifacts: " f"{', '.join(attempt.artifact_ids)}"
                         if attempt.artifact_ids
                         else "- Artifacts: None"
                     ),
@@ -194,6 +207,7 @@ def format_execution_summary(
         )
 
     return "\n\n".join(sections)
+
 
 def format_artifact_catalog(
     artifact_references: list[ArtifactReference],

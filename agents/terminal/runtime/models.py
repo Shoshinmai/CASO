@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from .events import RuntimeEvent
-from .modes import RuntimeMode
-
+from agents.terminal.runtime.events import RuntimeEvent
+from agents.terminal.runtime.modes import RuntimeMode
 
 class RuntimeEvidence(BaseModel):
     """
@@ -42,16 +41,12 @@ class RuntimeDecisionContext(BaseModel):
 
     decision_scope: str = Field(
         min_length=1,
-        description=(
-            "Scope at which the runtime decision must be applied."
-        ),
+        description=("Scope at which the runtime decision must be applied."),
     )
 
     target_task_ids: list[str] = Field(
         default_factory=list,
-        description=(
-            "Task IDs targeted by the runtime decision."
-        ),
+        description=("Task IDs targeted by the runtime decision."),
     )
 
 
@@ -69,9 +64,9 @@ class RuntimeState(BaseModel):
     iteration: int = 0
 
     started_at: datetime = Field(
-        default_factory=datetime.utcnow,
+        default_factory=lambda: datetime.now(timezone.utc),
     )
-    
+
     decision_context: RuntimeDecisionContext | None = None
 
     metadata: dict[str, Any] = Field(

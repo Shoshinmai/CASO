@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Literal
 from uuid import uuid4
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from agents.terminal.result_processing.models import ExecutionOutcome, Fact, Resource
 
@@ -133,6 +133,25 @@ class PlannerTask(BaseModel):
         ),
     )
 
+    success_criteria: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Observable, evidence-checkable conditions that must hold "
+            "for this objective to be considered satisfied. The Runtime "
+            "tracks these mechanically; the Critic adjudicates them."
+        ),
+    )
+
+    contract_revision: bool = Field(
+        default=False,
+        description=(
+            "Explicit flag indicating this task's success criteria have been "
+            "deliberately revised. If true, the existing task's success_criteria "
+            "will be replaced, and confirmed/evidence will be reset. The flag "
+            "is consumed during update and not persisted."
+        ),
+    )
+
 
 class TaskPlanningOutput(BaseModel):
     """
@@ -185,6 +204,324 @@ class ListDirectoryInput(BaseModel):
         description="Maximum recursion depth when recursive=True.",
     )
 
+    allow_drive_root: bool = Field(
+        default=False,
+        description=(
+            "Allow listing a filesystem drive root. "
+            "Use only when explicitly required."
+        ),
+    )
+
+
+class ListDirectoryResult(BaseModel):
+    """
+    Structured result contract returned by list_directory.
+
+    Directory and file totals count entries discovered during the
+    portion of the filesystem actually traversed. They are exact
+    only when complete=True.
+    """
+
+    success: bool = Field(
+        description="Whether the directory listing operation executed successfully."
+    )
+
+    location: str = Field(description="Original location supplied to list_directory.")
+
+    resolved_path: str | None = Field(
+        default=None,
+        description="Resolved absolute path of the directory, when available.",
+    )
+
+    directories: list[str] = Field(
+        default_factory=list,
+        description="Returned directory paths relative to the selected root.",
+    )
+
+    files: list[str] = Field(
+        default_factory=list,
+        description="Returned file paths relative to the selected root.",
+    )
+
+    returned_directories: int = Field(
+        default=0,
+        ge=0,
+        description="Number of directory paths actually returned.",
+    )
+
+    returned_files: int = Field(
+        default=0,
+        ge=0,
+        description="Number of file paths actually returned.",
+    )
+
+    total_directories: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Number of directories discovered in the traversed portion "
+            "of the filesystem. Exact only when complete=True."
+        ),
+    )
+
+    total_files: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Number of files discovered in the traversed portion "
+            "of the filesystem. Exact only when complete=True."
+        ),
+    )
+
+    recursive: bool = Field(
+        description="Whether descendant directories were included in traversal."
+    )
+
+    complete: bool = Field(
+        description=(
+            "Whether the entire eligible directory tree was inspected. "
+            "False when traversal was limited by the result cap, timeout, "
+            "depth boundary, or traversal errors."
+        ),
+    )
+
+    truncated: bool = Field(
+        default=False,
+        description=(
+            "Whether the returned listing is incomplete because entries "
+            "were omitted or traversal ended before full coverage."
+        ),
+    )
+
+    limit_reached: (
+        Literal[
+            "max_results",
+            "traversal_timeout",
+            "max_depth",
+            "traversal_error",
+            "drive_root_gate",
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description="Primary reason the listing or traversal was limited.",
+    )
+
+    traversal_errors: list[str] = Field(
+        default_factory=list,
+        description="Bounded descriptions of directories that could not be inspected.",
+    )
+
+    skipped_symlinks: int = Field(
+        default=0,
+        ge=0,
+        description="Number of symbolic-link entries skipped during traversal.",
+    )
+
+    error: str | None = Field(
+        default=None,
+        description="Fatal error when the listing operation could not execute.",
+    )
+
+
+class SearchFilesInput(BaseModel):
+    """
+    Input contract for filename and filesystem-path discovery.
+
+    Matching strategy and ranking weights are implementation
+    policies, not planner-controlled parameters.
+    """
+
+    query: str = Field(
+        min_length=1,
+        max_length=256,
+        description=(
+            "Filename or path query. Supports exact, prefix, substring, "
+            "token-based, and fuzzy matching."
+        ),
+    )
+
+    location: str = Field(
+        default="current directory",
+        min_length=1,
+        description=(
+            "Directory to search. Supports natural-language locations "
+            "such as current directory, project, desktop, downloads, "
+            "documents, and absolute or relative filesystem paths."
+        ),
+    )
+
+    recursive: bool = Field(
+        default=True,
+        description="Whether to search files in descendant directories.",
+    )
+
+    case_sensitive: bool = Field(
+        default=False,
+        description="Whether filename and path matching respects letter case.",
+    )
+
+    max_depth: int = Field(
+        default=10,
+        ge=1,
+        le=20,
+        description=(
+            "Maximum directory traversal depth. The search must report "
+            "incomplete coverage if eligible descendants remain beyond "
+            "this depth."
+        ),
+    )
+
+    max_results: int = Field(
+        default=100,
+        ge=1,
+        le=100,
+        description=(
+            "Maximum number of ranked file matches to return. "
+            "The search must retain the best matches, not simply "
+            "the first matches encountered during traversal."
+        ),
+    )
+
+    @field_validator("query")
+    @classmethod
+    def validate_query(cls, value: str) -> str:
+        normalized = value.strip()
+
+        if not normalized:
+            raise ValueError("Search query cannot be empty or whitespace.")
+
+        return normalized
+
+
+class SearchFileMatch(BaseModel):
+    """
+    One file discovered by search_files.
+
+    Score is a normalized query-relevance score between 0 and 100.
+    Match class priority remains a separate ranking dimension.
+    """
+
+    path: str = Field(
+        min_length=1,
+        description="Absolute path of the matched file.",
+    )
+
+    relative_path: str = Field(
+        min_length=1,
+        description="Path relative to the selected search root.",
+    )
+
+    match_type: Literal[
+        "exact",
+        "prefix",
+        "substring",
+        "token",
+        "fuzzy",
+    ] = Field(description="Strongest matching strategy that matched this file.")
+
+    matched_on: Literal[
+        "filename",
+        "relative_path",
+    ] = Field(
+        description="Whether the strongest match occurred in the filename or relative path."
+    )
+
+    score: float = Field(
+        ge=0.0,
+        le=100.0,
+        description="Normalized query-relevance score between 0 and 100.",
+    )
+
+
+class SearchFilesResult(BaseModel):
+    """
+    Structured result contract returned by search_files.
+
+    total_matches counts matches found in the portion of the
+    filesystem actually traversed. It is exact only when complete=True.
+    """
+
+    success: bool = Field(
+        description="Whether the search operation executed successfully."
+    )
+
+    query: str = Field(description="The normalized search query.")
+
+    root: str | None = Field(
+        default=None,
+        description="Resolved absolute search root, when available.",
+    )
+
+    matches: list[SearchFileMatch] = Field(
+        default_factory=list,
+        description="Ranked file matches, limited by max_results.",
+    )
+
+    returned_count: int = Field(
+        default=0,
+        ge=0,
+        description="Number of match objects actually returned.",
+    )
+
+    total_matches: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Number of matches found in the traversed portion of the "
+            "filesystem. This is an exact total only when complete=True."
+        ),
+    )
+
+    complete: bool = Field(
+        description=(
+            "Whether the entire eligible search space was traversed. "
+            "False when timeout, traversal errors, or a depth boundary "
+            "prevented complete coverage."
+        ),
+    )
+
+    truncated: bool = Field(
+        default=False,
+        description=(
+            "Whether results were omitted because of max_results "
+            "or traversal ended before the eligible search space "
+            "was completely inspected."
+        ),
+    )
+
+    limit_reached: (
+        Literal[
+            "max_results",
+            "traversal_timeout",
+            "max_depth",
+            "traversal_error",
+            "drive_root_gate",
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description="Primary reason the search output or traversal was limited.",
+    )
+
+    traversal_errors: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Bounded descriptions of directories that could not be inspected."
+        ),
+    )
+
+    skipped_symlinks: int = Field(
+        default=0,
+        ge=0,
+        description="Number of symbolic-link entries skipped during traversal.",
+    )
+
+    error: str | None = Field(
+        default=None,
+        description="Fatal search error, when the operation could not execute.",
+    )
+
 
 class SearchContentInput(BaseModel):
     """
@@ -228,16 +565,6 @@ class ReadFileInput(BaseModel):
             "Path of the text file to read. Supports absolute "
             "and relative filesystem paths."
         )
-    )
-
-    start_line: int = Field(
-        default=1,
-        ge=1,
-        description=(
-            "First line to read. Lines are 1-indexed. "
-            "Use the next_start_line returned by a previous "
-            "read_file call to continue reading a large file."
-        ),
     )
 
 
@@ -730,10 +1057,10 @@ class TerminalTaskInput(BaseModel):
 
 # FAKE MODEL
 
+
 class FAKE_MODEL(BaseModel):
     """
     Single planning decision produced by the planner.
     """
 
     answer: str = Field(description="response from the model.")
-    

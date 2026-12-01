@@ -2,15 +2,314 @@ from __future__ import annotations
 
 from agents.terminal.memory.execution_manager import ExecutionMemoryManager
 from agents.terminal.models import AttemptStatus
+from agents.terminal.output.context import OutputContextBuilder
+from agents.terminal.output.generator import OutputGenerator
+from agents.terminal.output.models import OUTPUT_FALLBACK_MESSAGES, AgentOutput
 from agents.terminal.result_processing.state_mutator import mutate_state
 from agents.terminal.runtime.events import RuntimeEvent
+from agents.terminal.runtime.goal_completion_gate import (
+    MAX_GOAL_COMPLETION_REJECTIONS,
+    verify_goal_completion_claim,
+)
 from agents.terminal.runtime.kernel import RuntimeKernel
-from agents.terminal.runtime.models import RuntimeDecisionContext
+from agents.terminal.runtime.models import RuntimeDecisionContext, RuntimeEvidence
 from agents.terminal.runtime.stages import RuntimeStage
 from agents.terminal.state import TerminalState
 from agents.terminal.task_executor.workflow_runtime import WorkflowRuntime
 from agents.terminal.task_plan.manager import TaskPlanManager
 from agents.terminal.task_plan.models import TaskItemStatus
+
+ADMISSION_REASON_PREFIX = "ADMISSION"
+INADMISSIBLE_DECISION_KEY = "inadmissible_decision_count"
+MAX_INADMISSIBLE_DECISIONS = 3
+GOAL_COMPLETION_REJECTION_KEY = "goal_completion_rejection_count"
+
+
+def _evaluate_goal_completion_claim(
+    *,
+    state: TerminalState,
+    task_plan,
+) -> tuple[bool, list[str]]:
+    """
+    Decide whether a Critic GOAL_COMPLETED claim must be refused.
+
+    The Critic owns the semantic judgment. This function only
+    refuses a claim that contradicts authoritative runtime state.
+
+    No acceptance bypass: a claim contradicting authoritative state
+    is always refused. Repeated rejected claims are bounded separately from
+    structurally inadmissible Critic decisions.
+    """
+
+    verdict = verify_goal_completion_claim(
+        task_plan=task_plan,
+        outcome=state.get("plan_execution_outcome"),
+        active_memory=state.get("active_memory"),
+    )
+
+    if verdict.accepted:
+        return False, []
+
+    print("\n[GOAL COMPLETION GATE] " "Rejected GOAL_COMPLETED claim.")
+
+    for reason in verdict.reasons:
+        print(f"[GOAL COMPLETION GATE] {reason}")
+
+    return True, list(verdict.reasons)
+
+
+def _recover_from_rejected_goal_completion(
+    *,
+    state: TerminalState,
+    task_plan,
+    runtime_state,
+    reasons: list[str],
+) -> dict:
+    """
+    Recover from a rejected GOAL_COMPLETED claim.
+
+    Rejected claims consume a dedicated budget independent of
+    structurally inadmissible Critic decisions. Once exhausted,
+    terminate with partial completion without accepting the claim.
+    """
+
+    rejection_count = (
+        int(
+            runtime_state.metadata.get(
+                GOAL_COMPLETION_REJECTION_KEY,
+                0,
+            )
+        )
+        + 1
+    )
+    runtime_state.metadata[GOAL_COMPLETION_REJECTION_KEY] = rejection_count
+
+    print(
+        "[GOAL COMPLETION GATE] "
+        f"Rejected claim ({rejection_count}:"
+        f"{MAX_GOAL_COMPLETION_REJECTIONS})."
+    )
+
+    # Never accept a rejected claim simply to escape the loop.
+    if rejection_count >= MAX_GOAL_COMPLETION_REJECTIONS:
+        decision_context = RuntimeDecisionContext(
+            rationale=(
+                "The runtime repeatedly rejected GOAL_COMPLETED "
+                "because authoritative state did not establish "
+                "that the goal was achieved. The rejection budget "
+                "is exhausted; terminating with partial completion. "
+                + " ".join(reasons)
+            ),
+            evidence=[
+                RuntimeEvidence(
+                    source="runtime_goal_completion_gate",
+                    observation=reason,
+                )
+                for reason in reasons
+            ],
+            decision_scope="plan",
+            target_task_ids=[],
+        )
+
+        state["execution_workflow"] = None
+
+        ephemeral = state.get("ephemeral_execution_state")
+        if ephemeral is not None:
+            ephemeral.current_attempt_id = None
+
+        RuntimeKernel.handle_event_with_termination(
+            runtime_state=runtime_state,
+            event=RuntimeEvent.BUDGET_EXHAUSTED,
+            decision_context=decision_context,
+            termination_reason=(RuntimeKernel.TERMINAL_REASON_GOAL_COMPLETION_REJECTED),
+        )
+
+        print(
+            "[GOAL COMPLETION GATE] Rejection budget exhausted. "
+            "Terminating with partial completion."
+        )
+
+        return {
+            "runtime_state": runtime_state,
+            "task_plan": task_plan,
+            "plan_execution_outcome": state.get("plan_execution_outcome"),
+            "execution_workflow": None,
+            "ephemeral_execution_state": ephemeral,
+            "critic_runtime_event": None,
+            "critic_rejection": reasons,
+        }
+
+    failed_tasks = [
+        task for task in task_plan.tasks if task.status == TaskItemStatus.FAILED
+    ]
+
+    unconfirmed_tasks = [
+        task
+        for task in task_plan.tasks
+        if task.status == TaskItemStatus.COMPLETED
+        and task.success_criteria
+        and not task.confirmed
+    ]
+
+    preserve_outcome = False
+
+    if failed_tasks:
+        for task in failed_tasks:
+            TaskPlanManager.retry_failed_task(
+                plan=task_plan,
+                task_id=task.task_id,
+            )
+
+        event = RuntimeEvent.RETRY_TASK
+        decision_scope = "task"
+        target_task_ids = [task.task_id for task in failed_tasks]
+
+    elif unconfirmed_tasks:
+        event = RuntimeEvent.PLAN_EXHAUSTED
+        decision_scope = "plan"
+        target_task_ids = []
+        preserve_outcome = True
+
+    else:
+        event = RuntimeEvent.REPLAN_REQUIRED
+        decision_scope = "plan"
+        target_task_ids = []
+
+    rejection_context = RuntimeDecisionContext(
+        rationale=(
+            "GOAL_COMPLETED was refused because authoritative "
+            "runtime state still contains unresolved work. " + " ".join(reasons)
+        ),
+        evidence=[
+            RuntimeEvidence(
+                source="runtime_goal_completion_gate",
+                observation=reason,
+            )
+            for reason in reasons
+        ],
+        decision_scope=decision_scope,
+        target_task_ids=target_task_ids,
+    )
+
+    preserved_outcome = state.get("plan_execution_outcome")
+
+    if not preserve_outcome:
+        state["plan_execution_outcome"] = None
+        preserved_outcome = None
+
+    state["execution_workflow"] = None
+
+    RuntimeKernel.handle_event(
+        runtime_state=runtime_state,
+        event=event,
+        decision_context=rejection_context,
+    )
+
+    print(
+        "[GOAL COMPLETION GATE] "
+        f"Recovery event: {event.value} / "
+        f"targets={target_task_ids}"
+    )
+
+    return {
+        "runtime_state": runtime_state,
+        "task_plan": task_plan,
+        "plan_execution_outcome": preserved_outcome,
+        "execution_workflow": None,
+        "critic_runtime_event": None,
+        "critic_rejection": reasons,
+    }
+
+
+def _inadmissible_decision_recovery(
+    *,
+    state: TerminalState,
+    runtime_state,
+    reasons: list[str],
+) -> dict:
+    """
+    Deterministically recover when a Critic decision cannot be
+    safely applied to authoritative runtime state (I7).
+
+    Model-supplied targets, scopes, and lifecycle assumptions are
+    admitted only when they match authoritative state. An
+    inadmissible decision is refused without raising: the Critic
+    is re-invoked with the refusal reasons so it can correct the
+    decision.
+
+    The refusal loop is bounded. Each inadmissible decision
+    increments RuntimeState metadata. After
+    MAX_INADMISSIBLE_DECISIONS consecutive admissions failures
+    the runtime terminates with partial completion, as the Critic
+    cannot produce an admissible decision.
+    """
+
+    count = (
+        int(
+            runtime_state.metadata.get(
+                INADMISSIBLE_DECISION_KEY,
+                0,
+            )
+        )
+        + 1
+    )
+
+    runtime_state.metadata[INADMISSIBLE_DECISION_KEY] = count
+
+    print(
+        "[DECISION ADMISSION] "
+        f"Inadmissible decision ({count}:"
+        f"{MAX_INADMISSIBLE_DECISIONS}): " + " | ".join(reasons)
+    )
+
+    if count >= MAX_INADMISSIBLE_DECISIONS:
+
+        runtime_state.metadata[INADMISSIBLE_DECISION_KEY] = 0
+
+        decision_context = RuntimeDecisionContext(
+            rationale=(
+                "The Critic repeatedly produced decisions that "
+                "could not be applied to authoritative runtime "
+                "state. The runtime terminates with partial "
+                "completion. " + " ".join(reasons)
+            ),
+            evidence=[
+                RuntimeEvidence(
+                    source="runtime_decision_admission",
+                    observation=reason,
+                )
+                for reason in reasons
+            ],
+            decision_scope="plan",
+            target_task_ids=[],
+        )
+
+        RuntimeKernel.handle_event_with_termination(
+            runtime_state=runtime_state,
+            event=RuntimeEvent.BUDGET_EXHAUSTED,
+            decision_context=decision_context,
+            termination_reason=RuntimeKernel.TERMINAL_REASON_BUDGET_EXHAUSTED,
+        )
+
+        print(
+            "[DECISION ADMISSION] "
+            "Admission budget exhausted. "
+            "Terminating with partial completion."
+        )
+
+        return {
+            "runtime_state": runtime_state,
+            "task_plan": state.get("task_plan"),
+            "critic_runtime_event": None,
+            "critic_rejection": None,
+            "execution_workflow": None,
+        }
+
+    return {
+        "runtime_state": runtime_state,
+        "critic_runtime_event": None,
+        "critic_rejection": list(reasons),
+    }
 
 
 def runtime_planner_result_node(
@@ -41,6 +340,20 @@ def runtime_planner_result_node(
         runtime_state=runtime_state,
         event=event,
     )
+
+    # ------------------------------------------------------
+    # Planning just produced (or replaced) the TaskPlan. Any
+    # previously completed plan status must not leak onto the
+    # new task set; unfinished plans are ACTIVE after a cycle.
+    # ------------------------------------------------------
+
+    task_plan = state.get("task_plan")
+
+    if task_plan is not None:
+
+        TaskPlanManager.activate_plan(
+            plan=task_plan,
+        )
 
     return {
         "runtime_state": runtime_state,
@@ -305,6 +618,16 @@ def runtime_critic_result_node(
     )
 
     if runtime_event is None:
+
+        rejection = state.get("critic_rejection") or []
+
+        if any(str(reason).startswith(ADMISSION_REASON_PREFIX) for reason in rejection):
+            return _inadmissible_decision_recovery(
+                state=state,
+                runtime_state=runtime_state,
+                reasons=list(rejection),
+            )
+
         raise ValueError("Critic did not produce a RuntimeEvent.")
 
     event = runtime_event.event
@@ -363,6 +686,34 @@ def runtime_critic_result_node(
             raise ValueError("GOAL_COMPLETED received without a TaskPlan.")
 
         # ------------------------------------------------------
+        # Deterministic goal-completion verification
+        # ------------------------------------------------------
+        #
+        # The same verification used at a concurrent execution
+        # boundary also applies here. A completion claim must not
+        # contradict the authoritative TaskPlan or Active Task
+        # Memory, regardless of which path produced it.
+        # ------------------------------------------------------
+
+        rejection_required, rejection_reasons = _evaluate_goal_completion_claim(
+            state=state,
+            task_plan=task_plan,
+        )
+
+        if rejection_required:
+
+            return _recover_from_rejected_goal_completion(
+                state=state,
+                task_plan=task_plan,
+                runtime_state=runtime_state,
+                reasons=rejection_reasons,
+            )
+        runtime_state.metadata.pop(
+            GOAL_COMPLETION_REJECTION_KEY,
+            None,
+        )
+
+        # ------------------------------------------------------
         # Finalize any task that is still marked IN_PROGRESS.
         #
         # This can happen when the Critic directly determines
@@ -377,6 +728,11 @@ def runtime_critic_result_node(
         if current_task is not None:
 
             TaskPlanManager.complete_task(
+                plan=task_plan,
+                task_id=current_task.task_id,
+            )
+
+            TaskPlanManager.confirm_task(
                 plan=task_plan,
                 task_id=current_task.task_id,
             )
@@ -422,6 +778,7 @@ def runtime_critic_result_node(
             "execution_workflow": None,
             "ephemeral_execution_state": ephemeral,
             "critic_runtime_event": None,
+            "critic_rejection": None,
         }
 
     # ----------------------------------------------------------
@@ -457,6 +814,63 @@ def runtime_critic_result_node(
             if TaskPlanManager.is_plan_complete(
                 plan=task_plan,
             ):
+
+                # --------------------------------------------------
+                # Ensure the plan lifecycle status reflects the
+                # completed task set before the goal gate runs.
+                # --------------------------------------------------
+
+                TaskPlanManager.complete_plan(
+                    plan=task_plan,
+                )
+
+                # --------------------------------------------------
+                # The Critic's TASK_COMPLETED targets are recorded
+                # as confirmations before the goal claim itself is
+                # evaluated by the deterministic gate.
+                # --------------------------------------------------
+
+                for task_id in decision_context.target_task_ids or []:
+
+                    task = TaskPlanManager.find_task(
+                        plan=task_plan,
+                        task_id=task_id,
+                    )
+
+                    if task is None or task.status != TaskItemStatus.COMPLETED:
+                        return _inadmissible_decision_recovery(
+                            state=state,
+                            runtime_state=runtime_state,
+                            reasons=[
+                                "ADMISSION: TASK_COMPLETED target "
+                                f"'{task_id}' not found or not COMPLETED. "
+                                "Only COMPLETED tasks may be confirmed."
+                            ],
+                        )
+
+                    TaskPlanManager.confirm_task(
+                        plan=task_plan,
+                        task_id=task_id,
+                    )
+
+                rejection_required, rejection_reasons = _evaluate_goal_completion_claim(
+                    state=state,
+                    task_plan=task_plan,
+                )
+
+                if rejection_required:
+
+                    return _recover_from_rejected_goal_completion(
+                        state=state,
+                        task_plan=task_plan,
+                        runtime_state=runtime_state,
+                        reasons=rejection_reasons,
+                    )
+                runtime_state.metadata.pop(
+                    GOAL_COMPLETION_REJECTION_KEY,
+                    None,
+                )
+
                 RuntimeKernel.handle_event(
                     runtime_state=runtime_state,
                     event=RuntimeEvent.GOAL_COMPLETED,
@@ -465,7 +879,9 @@ def runtime_critic_result_node(
 
                 return {
                     "runtime_state": runtime_state,
+                    "task_plan": task_plan,
                     "critic_runtime_event": None,
+                    "critic_rejection": None,
                     "execution_workflow": None,
                 }
 
@@ -483,11 +899,26 @@ def runtime_critic_result_node(
         # NORMAL CASE:
         #
         # A real task is currently IN_PROGRESS, so complete it.
+        #
+        # The Critic chose TASK_COMPLETED, which is the semantic
+        # assertion that the objective is satisfied. Record the
+        # confirmation alongside the lifecycle completion.
         # ------------------------------------------------------
+
+        completing_task = TaskPlanManager.get_in_progress_task(
+            plan=task_plan,
+        )
 
         completion_result = complete_current_task(
             state,
         )
+
+        if completing_task is not None:
+
+            TaskPlanManager.confirm_task(
+                plan=task_plan,
+                task_id=completing_task.task_id,
+            )
 
         print("\n========== TASK PLAN COMPLETION ==========")
         print(f"Result: {completion_result}")
@@ -502,6 +933,10 @@ def runtime_critic_result_node(
         # ------------------------------------------------------
 
         if completion_result == "PLAN_COMPLETE":
+
+            TaskPlanManager.complete_plan(
+                plan=task_plan,
+            )
 
             RuntimeKernel.handle_event(
                 runtime_state=runtime_state,
@@ -639,7 +1074,14 @@ def runtime_critic_result_node(
         )
 
         if current_task is None:
-            raise ValueError("RETRY_TASK received without an IN_PROGRESS task.")
+            return _inadmissible_decision_recovery(
+                state=state,
+                runtime_state=runtime_state,
+                reasons=[
+                    "ADMISSION: RETRY_TASK requires an "
+                    "IN_PROGRESS task and target_task_ids."
+                ],
+            )
 
         TaskPlanManager.retry_task(
             plan=task_plan,
@@ -668,6 +1110,59 @@ def runtime_critic_result_node(
         "runtime_state": runtime_state,
         "critic_runtime_event": None,
         "execution_workflow": state.get("execution_workflow"),
+    }
+
+
+async def runtime_output_node(
+    state: TerminalState,
+) -> dict:
+    """
+    Produce the user-facing AgentOutput.
+
+    This is the terminal communication boundary.
+
+    Responsibilities:
+        - Build a bounded OutputContext.
+        - Generate user-facing communication.
+        - Preserve the authoritative OutputType.
+
+    It does not:
+        - mutate TaskPlan,
+        - change RuntimeState,
+        - execute tools,
+        - invoke Planner/Critic,
+        - modify ActiveTaskMemory.
+    """
+
+    context = OutputContextBuilder.build(
+        state,
+    )
+
+    try:
+
+        output = await OutputGenerator().generate(
+            context,
+        )
+
+    except Exception:
+
+        # ------------------------------------------------------
+        # Output generation failure must not turn an otherwise
+        # completed runtime into a runtime failure.
+        #
+        # The communication layer therefore has a deterministic
+        # fallback.
+        # ------------------------------------------------------
+
+        fallback_messages = OUTPUT_FALLBACK_MESSAGES
+
+        output = AgentOutput(
+            output_type=context.output_type,
+            message=fallback_messages[context.output_type],
+        )
+
+    return {
+        "agent_output": output,
     }
 
 
@@ -708,8 +1203,13 @@ def _apply_concurrent_critic_decision(
     if scope == "task":
 
         if not target_task_ids:
-            raise ValueError(
-                f"Concurrent Critic event '{event.value}' " "requires target_task_ids."
+            return _inadmissible_decision_recovery(
+                state=state,
+                runtime_state=runtime_state,
+                reasons=[
+                    "ADMISSION: task-scoped decision requires "
+                    "non-empty target_task_ids."
+                ],
             )
 
         # ------------------------------------------------------
@@ -720,10 +1220,20 @@ def _apply_concurrent_critic_decision(
 
         for task_id in target_task_ids:
 
-            task = TaskPlanManager.get_task(
+            task = TaskPlanManager.find_task(
                 plan=task_plan,
                 task_id=task_id,
             )
+
+            if task is None:
+                return _inadmissible_decision_recovery(
+                    state=state,
+                    runtime_state=runtime_state,
+                    reasons=[
+                        "ADMISSION: unknown target_task_id "
+                        f"'{task_id}' is not in the TaskPlan."
+                    ],
+                )
 
             target_tasks.append(
                 task,
@@ -737,10 +1247,32 @@ def _apply_concurrent_critic_decision(
 
             for task in target_tasks:
 
-                TaskPlanManager.retry_failed_task(
-                    plan=task_plan,
-                    task_id=task.task_id,
-                )
+                if task.status == TaskItemStatus.FAILED:
+
+                    TaskPlanManager.retry_failed_task(
+                        plan=task_plan,
+                        task_id=task.task_id,
+                    )
+
+                elif task.status == TaskItemStatus.COMPLETED:
+
+                    TaskPlanManager.retry_completed_task(
+                        plan=task_plan,
+                        task_id=task.task_id,
+                    )
+
+                else:
+
+                    return _inadmissible_decision_recovery(
+                        state=state,
+                        runtime_state=runtime_state,
+                        reasons=[
+                            "ADMISSION: Concurrent RETRY_TASK decision "
+                            f"targeted task '{task.task_id}', but its "
+                            f"current status is '{task.status}'. "
+                            "Only FAILED or COMPLETED tasks may be retried."
+                        ],
+                    )
 
             # --------------------------------------------------
             # The previous PlanExecutionOutcome describes the
@@ -782,13 +1314,20 @@ def _apply_concurrent_critic_decision(
             for task in target_tasks:
 
                 if task.status != TaskItemStatus.COMPLETED:
-                    raise ValueError(
-                        "Concurrent TASK_COMPLETED decision "
-                        f"targeted task '{task.task_id}', but its "
-                        f"current status is '{task.status}'."
+                    return _inadmissible_decision_recovery(
+                        state=state,
+                        runtime_state=runtime_state,
+                        reasons=[
+                            "ADMISSION: TASK_COMPLETED targeted "
+                            f"task '{task.task_id}' but status is "
+                            f"'{task.status}' (must be COMPLETED)."
+                        ],
                     )
 
-            # No TaskPlan mutation is required.
+                TaskPlanManager.confirm_task(
+                    plan=task_plan,
+                    task_id=task.task_id,
+                )
 
             state["plan_execution_outcome"] = None
             state["execution_workflow"] = None
@@ -841,9 +1380,13 @@ def _apply_concurrent_critic_decision(
     if scope == "plan":
 
         if target_task_ids:
-            raise ValueError(
-                f"Concurrent Critic event '{event.value}' "
-                "must not contain target_task_ids."
+            return _inadmissible_decision_recovery(
+                state=state,
+                runtime_state=runtime_state,
+                reasons=[
+                    "ADMISSION: plan-scoped decision must not "
+                    "contain target_task_ids."
+                ],
             )
 
         if event == RuntimeEvent.CONTINUE_TASK:
@@ -897,12 +1440,47 @@ def _apply_concurrent_critic_decision(
     if scope == "goal":
 
         if target_task_ids:
-            raise ValueError(
-                f"Concurrent Critic event '{event.value}' "
-                "must not contain target_task_ids."
+            return _inadmissible_decision_recovery(
+                state=state,
+                runtime_state=runtime_state,
+                reasons=[
+                    "ADMISSION: goal-scoped decision must not "
+                    "contain target_task_ids."
+                ],
             )
 
         if event == RuntimeEvent.GOAL_COMPLETED:
+
+            # ------------------------------------------------------
+            # Deterministic goal-completion verification
+            # ------------------------------------------------------
+            #
+            # The Critic owns the semantic judgment of whether the
+            # user's goal has been achieved. It does not own the
+            # authoritative lifecycle state of the TaskPlan, the
+            # plan execution outcome, or Active Task Memory.
+            #
+            # A completion claim that contradicts that state is not
+            # allowed to end the runtime.
+            # ------------------------------------------------------
+
+            rejection_required, rejection_reasons = _evaluate_goal_completion_claim(
+                state=state,
+                task_plan=task_plan,
+            )
+
+            if rejection_required:
+
+                return _recover_from_rejected_goal_completion(
+                    state=state,
+                    task_plan=task_plan,
+                    runtime_state=runtime_state,
+                    reasons=rejection_reasons,
+                )
+            runtime_state.metadata.pop(
+                GOAL_COMPLETION_REJECTION_KEY,
+                None,
+            )
 
             state["execution_workflow"] = None
 
@@ -930,6 +1508,7 @@ def _apply_concurrent_critic_decision(
                 "execution_workflow": None,
                 "ephemeral_execution_state": ephemeral,
                 "critic_runtime_event": None,
+                "critic_rejection": None,
             }
 
         raise ValueError(

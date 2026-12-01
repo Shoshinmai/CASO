@@ -1,482 +1,3 @@
-# from __future__ import annotations
-
-# from langgraph.checkpoint.memory import MemorySaver
-# from langgraph.graph import END, StateGraph
-
-# from agents.terminal.nodes.critics import (
-#     terminal_critic_node,
-# )
-# from agents.terminal.nodes.execution_tracker import execution_tracker_node
-# from agents.terminal.nodes.message_adapter import (
-#     message_adapter_node,
-# )
-# from agents.terminal.nodes.planner import (
-#     terminal_planner_node,
-# )
-# from agents.terminal.nodes.task_executor import (
-#     terminal_task_executor_node,
-# )
-# from agents.terminal.nodes.task_initializer import (
-#     task_initializer_node,
-# )
-
-# from agents.terminal.runtime.concurrent_execution_node import concurrent_execution_node
-# from agents.terminal.runtime.consistency import (
-#     validate_runtime_consistency,
-# )
-
-# from agents.terminal.runtime.nodes import (
-#     execution_memory_finalize_node,
-#     runtime_critic_result_node,
-#     runtime_initialization_node,
-#     runtime_memory_update_node,
-#     runtime_planner_result_node,
-#     runtime_stage_router,
-#     runtime_workflow_execution_node,
-# )
-
-# from agents.terminal.runtime.stages import (
-#     RuntimeStage,
-# )
-
-# from agents.terminal.state import (
-#     TerminalState,
-# )
-
-
-# # ==========================================================
-# # Checkpointing
-# # ==========================================================
-
-# checkpointer = MemorySaver()
-
-
-# # ==========================================================
-# # Graph-only routing helpers
-# # ==========================================================
-
-
-# def executor_stage_router(
-#     state: TerminalState,
-# ) -> str:
-#     """
-#     Decide whether the Executor must generate a workflow or
-#     the Execution Tracker may begin the next workflow step.
-
-#     A workflow is executable only while it still has pending work.
-#     A completed workflow is treated as stale and requires a new
-#     workflow to be generated.
-#     """
-
-#     workflow = state.get(
-#         "execution_workflow",
-#     )
-
-#     if workflow is None:
-#         return "executor"
-
-#     # ----------------------------------------------------------
-#     # A completed workflow cannot be resumed.
-#     #
-#     # This can occur after RETRY_TASK if an old workflow has
-#     # survived an earlier runtime transition.
-#     # ----------------------------------------------------------
-
-#     if workflow.status.value == "completed":
-#         return "executor"
-
-#     # ----------------------------------------------------------
-#     # Active workflow → tracker starts the next attempt.
-#     # ----------------------------------------------------------
-
-#     return "execution_tracker"
-
-
-# def runtime_stage_mapping() -> dict:
-#     return {
-#         RuntimeStage.PLANNER: "planner",
-#         RuntimeStage.EXECUTOR: "executor_mode",
-#         RuntimeStage.CRITIC: "critic",
-#         RuntimeStage.TERMINATE: END,
-#         RuntimeStage.ERROR: END,
-#     }
-
-# def executor_mode_router(
-#     state: TerminalState,
-# ) -> str:
-#     """
-#     Decide whether the current TaskPlan should use the
-#     concurrent execution prototype or the existing
-#     single-workflow execution path.
-#     """
-
-#     use_concurrent_execution = state.get(
-#         "use_concurrent_execution",
-#         False,
-#     )
-
-#     if use_concurrent_execution:
-#         return "concurrent_execution"
-
-#     return "executor_stage"
-
-# # ==========================================================
-# # Runtime consistency validation
-# # ==========================================================
-
-
-# def validate_runtime_state(
-#     state: TerminalState,
-# ) -> dict:
-#     """
-#     Validate cross-subsystem runtime consistency.
-
-#     Validation is intentionally side-effect free.
-
-#     This function exists as a graph boundary between state
-#     mutation and subsequent Runtime routing.
-#     """
-
-#     validate_runtime_consistency(
-#         state,
-#     )
-
-#     return {}
-
-
-# # ==========================================================
-# # Graph
-# # ==========================================================
-
-# builder = StateGraph(
-#     TerminalState,
-# )
-
-
-# # ==========================================================
-# # Core Terminal Agent nodes
-# # ==========================================================
-
-# builder.add_node(
-#     "task_initializer",
-#     task_initializer_node,
-# )
-
-# builder.add_node(
-#     "planner",
-#     terminal_planner_node,
-# )
-
-# builder.add_node(
-#     "executor",
-#     terminal_task_executor_node,
-# )
-
-# builder.add_node(
-#     "critic",
-#     terminal_critic_node,
-# )
-
-
-# # ==========================================================
-# # Runtime adapter nodes
-# # ==========================================================
-
-# builder.add_node(
-#     "runtime_initialization",
-#     runtime_initialization_node,
-# )
-
-# builder.add_node(
-#     "planner_runtime",
-#     runtime_planner_result_node,
-# )
-
-# builder.add_node(
-#     "executor_stage",
-#     lambda state: {},
-# )
-
-# builder.add_node(
-#     "workflow_execution",
-#     runtime_workflow_execution_node,
-# )
-
-# builder.add_node(
-#     "execution_tracker",
-#     execution_tracker_node,
-# )
-
-# builder.add_node(
-#     "message_adapter",
-#     message_adapter_node,
-# )
-
-# builder.add_node(
-#     "runtime_memory_update",
-#     runtime_memory_update_node,
-# )
-
-# builder.add_node(
-#     "critic_runtime",
-#     runtime_critic_result_node,
-# )
-
-# builder.add_node(
-#     "execution_memory_finalize",
-#     execution_memory_finalize_node,
-# )
-# builder.add_node(
-#     "concurrent_execution",
-#     concurrent_execution_node,
-# )
-
-# builder.add_node(
-#     "executor_mode",
-#     lambda state: {},
-# )
-# # ==========================================================
-# # Runtime consistency node
-# # ==========================================================
-
-# builder.add_node(
-#     "runtime_consistency",
-#     validate_runtime_state,
-# )
-
-
-# # ==========================================================
-# # Entry
-# # ==========================================================
-
-# builder.set_entry_point(
-#     "task_initializer",
-# )
-
-
-# # ==========================================================
-# # Initialization
-# #
-# # task_initializer
-# #       ↓
-# # runtime_initialization
-# #       ↓
-# # RuntimeStage routing
-# # ==========================================================
-
-# builder.add_edge(
-#     "task_initializer",
-#     "runtime_initialization",
-# )
-
-
-# builder.add_conditional_edges(
-#     "runtime_initialization",
-#     runtime_stage_router,
-#     runtime_stage_mapping(),
-# )
-
-
-# # ==========================================================
-# # Planner
-# #
-# # planner
-# #       ↓
-# # planner_runtime
-# #       ↓
-# # runtime_consistency
-# #       ↓
-# # RuntimeStage routing
-# # ==========================================================
-
-# builder.add_edge(
-#     "planner",
-#     "planner_runtime",
-# )
-
-
-# builder.add_conditional_edges(
-#     "planner_runtime",
-#     runtime_stage_router,
-#     runtime_stage_mapping(),
-# )
-
-# builder.add_conditional_edges(
-#     "executor_mode",
-#     executor_mode_router,
-#     {
-#         "concurrent_execution": "concurrent_execution",
-#         "executor_stage": "executor_stage",
-#     },
-# )
-
-# builder.add_edge(
-#     "concurrent_execution",
-#     "runtime_consistency",
-# )
-
-
-# # ==========================================================
-# # Executor Stage
-# #
-# # RuntimeStage.EXECUTOR
-# #       ↓
-# # executor_stage
-# #       │
-# #       ├── no workflow
-# #       │       ↓
-# #       │    executor
-# #       │
-# #       └── workflow exists
-# #               ↓
-# #        workflow_execution
-# # ==========================================================
-
-# builder.add_conditional_edges(
-#     "executor_stage",
-#     executor_stage_router,
-#     {
-#         "executor": "executor",
-#         "execution_tracker": "execution_tracker",
-#     },
-# )
-
-# builder.add_edge(
-#     "execution_tracker",
-#     "workflow_execution",
-# )
-
-
-# # ==========================================================
-# # Executor
-# #
-# # The Task Executor generates an ExecutionWorkflow.
-# #
-# # executor
-# #       ↓
-# # workflow_execution
-# # ==========================================================
-
-# builder.add_edge(
-#     "executor",
-#     "runtime_consistency",
-# )
-
-
-# # ==========================================================
-# # Workflow execution
-# #
-# # workflow_execution
-# #       ↓
-# # message_adapter
-# #       ↓
-# # runtime_memory_update
-# #       ↓
-# # runtime_consistency
-# #       ↓
-# # RuntimeStage routing
-# #
-# # Incomplete workflow:
-# #
-# #     EXECUTING
-# #         ↓
-# #     executor_stage
-# #         ↓
-# # workflow_execution
-# #
-# # Completed workflow:
-# #
-# #     EXECUTION_COMPLETED
-# #         ↓
-# #      REVIEWING
-# #         ↓
-# #       critic
-# # ==========================================================
-
-# builder.add_edge(
-#     "workflow_execution",
-#     "message_adapter",
-# )
-
-
-# builder.add_edge(
-#     "message_adapter",
-#     "execution_memory_finalize",
-# )
-
-# builder.add_edge(
-#     "execution_memory_finalize",
-#     "runtime_memory_update",
-# )
-
-
-# builder.add_edge(
-#     "runtime_memory_update",
-#     "runtime_consistency",
-# )
-
-
-# # ==========================================================
-# # Shared Runtime Consistency → RuntimeStage routing
-# #
-# # This is intentionally shared by:
-# #
-# #   planner_runtime
-# #   runtime_memory_update
-# #   critic_runtime
-# #
-# # because validation is purely state-based.
-# # ==========================================================
-
-# builder.add_conditional_edges(
-#     "runtime_consistency",
-#     runtime_stage_router,
-#     runtime_stage_mapping(),
-# )
-
-
-# # ==========================================================
-# # Critic
-# #
-# # critic
-# #       ↓
-# # critic_runtime
-# #       ↓
-# # runtime_consistency
-# #       ↓
-# # RuntimeStage routing
-# # ==========================================================
-
-# builder.add_edge(
-#     "critic",
-#     "critic_runtime",
-# )
-
-
-# builder.add_conditional_edges(
-#     "critic_runtime",
-#     runtime_stage_router,
-#     runtime_stage_mapping(),
-# )
-
-
-# # ==========================================================
-# # Compile
-# # ==========================================================
-
-# runtime_graph = builder.compile()
-
-
-# # ==========================================================
-# # Optional checkpointed graph
-# #
-# # If checkpoint persistence is required:
-# #
-# # runtime_graph = builder.compile(
-# #     checkpointer=checkpointer,
-# # )
-# # ==========================================================
-
 from __future__ import annotations
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -506,11 +27,22 @@ from agents.terminal.runtime.consistency import (
     validate_runtime_consistency,
 )
 
+from agents.terminal.agentic_loop.agentic_loop_models import AgenticLoopAction
+from agents.terminal.agentic_loop.agentic_loop_nodes import (
+    agentic_loop_capability_node,
+    agentic_loop_critic_node,
+    agentic_loop_decision_node,
+    agentic_loop_terminal_node,
+    agentic_loop_tool_analyzer_node,
+    end_agentic_loop_critic_consultation_node,
+)
+
 from agents.terminal.runtime.nodes import (
     execution_memory_finalize_node,
     runtime_critic_result_node,
     runtime_initialization_node,
     runtime_memory_update_node,
+    runtime_output_node,
     runtime_planner_result_node,
     runtime_stage_router,
 )
@@ -535,6 +67,36 @@ checkpointer = MemorySaver()
 # Graph-only routing helpers
 # ==========================================================
 
+def route_agentic_loop_decision(state: TerminalState) -> str:
+    """Route a persisted loop decision without entering complex execution."""
+    if state.get("agentic_loop_result") is not None:
+        return "agentic_loop_terminal"
+
+    decision = state.get("agentic_loop_decision")
+    if decision is None:
+        return "agentic_loop_terminal"
+
+    if decision.action == AgenticLoopAction.CONSULT_CRITIC:
+        return "agentic_loop_critic"
+
+    # Close an active critic consultation before handling any other action.
+    return "end_agentic_loop_critic_consultation"
+
+
+def route_after_agentic_loop_consultation(state: TerminalState) -> str:
+    """Dispatch the decision after closing any active critic consultation."""
+    decision = state.get("agentic_loop_decision")
+
+    if (
+        decision is not None
+        and decision.action == AgenticLoopAction.CAPABILITY
+    ):
+        return "agentic_loop_capability"
+
+    # FINISH, CLARIFICATION, COMPLEX_EXECUTION, and unexpected actions
+    # all terminate this isolated run; complex execution is not connected yet.
+    return "agentic_loop_terminal"
+
 def runtime_stage_mapping() -> dict:
     """
     Map RuntimeStage values to the canonical runtime graph nodes.
@@ -555,8 +117,8 @@ def runtime_stage_mapping() -> dict:
         RuntimeStage.PLANNER: "planner",
         RuntimeStage.EXECUTOR: "concurrent_execution",
         RuntimeStage.CRITIC: "critic",
-        RuntimeStage.TERMINATE: END,
-        RuntimeStage.ERROR: END,
+        RuntimeStage.TERMINATE: "output_consistency",
+        RuntimeStage.ERROR: "output_consistency",
     }
 
 
@@ -576,6 +138,21 @@ def validate_runtime_state(
     validate_runtime_consistency(
         state,
     )
+
+    return {}
+
+
+def validate_workspace_state(
+    state: TerminalState,
+) -> dict:
+    """
+    Validate I10 workspace invariance at stable boundaries.
+
+    Validation is intentionally side-effect free.
+    """
+
+    from runtime.consistency import validate_workspace_invariance
+    validate_workspace_invariance(state)
 
     return {}
 
@@ -623,6 +200,11 @@ builder.add_node(
     runtime_planner_result_node,
 )
 
+# builder.add_node(
+#     "planner_consistency",
+#     validate_runtime_state,
+# )
+
 builder.add_node(
     "concurrent_execution",
     concurrent_execution_node,
@@ -633,11 +215,27 @@ builder.add_node(
     runtime_critic_result_node,
 )
 
+# builder.add_node(
+#     "critic_consistency",
+#     validate_runtime_state,
+# )
+
 builder.add_node(
     "runtime_consistency",
     validate_runtime_state,
 )
 
+builder.add_node(
+    "output_consistency",
+    validate_workspace_state,
+)
+
+# OUTPUT
+
+builder.add_node(
+    "output",
+    runtime_output_node,
+)
 
 # ==========================================================
 # Legacy execution nodes
@@ -679,6 +277,39 @@ builder.add_node(
     runtime_memory_update_node,
 )
 
+# ==========================================================
+# Agentic Loop nodes
+# ==========================================================
+
+builder.add_node(
+    "agentic_loop_decision",
+    agentic_loop_decision_node,
+)
+
+builder.add_node(
+    "agentic_loop_capability",
+    agentic_loop_capability_node,
+)
+
+builder.add_node(
+    "agentic_loop_tool_analyzer",
+    agentic_loop_tool_analyzer_node,
+)
+
+builder.add_node(
+    "agentic_loop_critic",
+    agentic_loop_critic_node,
+)
+
+builder.add_node(
+    "end_agentic_loop_critic_consultation",
+    end_agentic_loop_critic_consultation_node,
+)
+
+builder.add_node(
+    "agentic_loop_terminal",
+    agentic_loop_terminal_node,
+)
 
 # ==========================================================
 # Entry
@@ -693,17 +324,69 @@ builder.set_entry_point(
 # Initialization
 # ==========================================================
 
+# builder.add_edge(
+#     "task_initializer",
+#     "runtime_initialization",
+# )
+
+# builder.add_conditional_edges(
+#     "runtime_initialization",
+#     runtime_stage_router,
+#     runtime_stage_mapping(),
+# )
+
+# ==========================================================
+# Agentic loop edges
+# ==========================================================
+
+# Isolated agentic-loop test path.
+# The existing runtime initialization and planner/execution workflow
+# remain registered but are intentionally bypassed for this phase.
 builder.add_edge(
     "task_initializer",
-    "runtime_initialization",
+    "agentic_loop_decision",
 )
 
 builder.add_conditional_edges(
-    "runtime_initialization",
-    runtime_stage_router,
-    runtime_stage_mapping(),
+    "agentic_loop_decision",
+    route_agentic_loop_decision,
+    {
+        "agentic_loop_critic": "agentic_loop_critic",
+        "end_agentic_loop_critic_consultation": (
+            "end_agentic_loop_critic_consultation"
+        ),
+        "agentic_loop_terminal": "agentic_loop_terminal",
+    },
 )
 
+builder.add_edge(
+    "agentic_loop_capability",
+    "agentic_loop_tool_analyzer",
+)
+
+builder.add_edge(
+    "agentic_loop_tool_analyzer",
+    "agentic_loop_decision",
+)
+
+builder.add_edge(
+    "agentic_loop_critic",
+    "agentic_loop_decision",
+)
+
+builder.add_conditional_edges(
+    "end_agentic_loop_critic_consultation",
+    route_after_agentic_loop_consultation,
+    {
+        "agentic_loop_capability": "agentic_loop_capability",
+        "agentic_loop_terminal": "agentic_loop_terminal",
+    },
+)
+
+builder.add_edge(
+    "agentic_loop_terminal",
+    END,
+)
 
 # ==========================================================
 # Planner
@@ -713,6 +396,11 @@ builder.add_edge(
     "planner",
     "planner_runtime",
 )
+
+# builder.add_edge(
+#     "planner_runtime",
+#     "planner_consistency",
+# )
 
 builder.add_conditional_edges(
     "planner_runtime",
@@ -766,10 +454,38 @@ builder.add_edge(
     "runtime_critic",
 )
 
+# builder.add_edge(
+#     "runtime_critic",
+#     "critic_consistency",
+# )
+
 builder.add_conditional_edges(
     "runtime_critic",
     runtime_stage_router,
     runtime_stage_mapping(),
+)
+
+
+# ==========================================================
+# Output (terminal boundary)
+#
+# RuntimeStage.TERMINATE / RuntimeStage.ERROR
+#       ↓
+# output_consistency (workspace invariance)
+#       ↓
+# output
+#       ↓
+# END
+# ==========================================================
+
+builder.add_edge(
+    "output_consistency",
+    "output",
+)
+
+builder.add_edge(
+    "output",
+    END,
 )
 
 

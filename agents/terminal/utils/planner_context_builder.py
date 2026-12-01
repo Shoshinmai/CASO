@@ -7,9 +7,8 @@ from agents.terminal.utils.memory_formatter import (
     format_task_plan,
 )
 
-
 def build_planner_context(
-    state: dict[str, Any],
+    state: dict[str, Any] | TerminalState,
 ) -> dict[str, Any]:
     """
     Build the complete context consumed by the strategic planner.
@@ -27,6 +26,7 @@ def build_planner_context(
         "task_plan": _build_task_plan(state),
         "execution_summary": _build_execution_summary(state),
         "decision_context": _build_decision_context(state),
+        "workspace": state.get("workspace"),
     }
 
 
@@ -44,7 +44,16 @@ def _build_active_memory(state: dict[str, Any]) -> str:
         active_memory=state["active_memory"],
     )
 
-    return memory if memory else "No task knowledge available."
+    if memory:
+        return memory
+
+    return (
+        "No task knowledge available.\n\n"
+        "No prior execution knowledge exists for this task. Do not "
+        "create objectives to populate, classify or update memory. "
+        "Derive the first objectives from the goal and from the "
+        "artifacts it actually involves."
+    )
 
 
 def _build_task_plan(state: dict[str, Any]) -> str:
@@ -97,9 +106,7 @@ def _build_decision_context(
 
     if decision_context.evidence:
         for evidence in decision_context.evidence:
-            lines.append(
-                f"- {evidence}"
-            )
+            lines.append(f"- {evidence}")
     else:
         lines.append("- None")
 

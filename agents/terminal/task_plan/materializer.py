@@ -1,14 +1,8 @@
 from uuid import uuid4
 
-from agents.terminal.models import (
-    PlannerTask,
-    TaskPlanningOutput,
-)
+from agents.terminal.models import PlannerTask, TaskPlanningOutput
 from agents.terminal.task_plan.manager import TaskPlanManager
-from agents.terminal.task_plan.models import (
-    TaskItem,
-    TaskPlan,
-)
+from agents.terminal.task_plan.models import TaskItem, TaskPlan
 
 
 class TaskPlanMaterializer:
@@ -98,9 +92,7 @@ class TaskPlanMaterializer:
 
         for dependency in planner_task.dependencies:
 
-            runtime_dependency_id = dependency_mapping.get(
-                dependency
-            )
+            runtime_dependency_id = dependency_mapping.get(dependency)
 
             if runtime_dependency_id is None:
                 raise ValueError(
@@ -111,13 +103,12 @@ class TaskPlanMaterializer:
                     "planner_task_id from the same planning output."
                 )
 
-            runtime_dependencies.append(
-                runtime_dependency_id
-            )
+            runtime_dependencies.append(runtime_dependency_id)
 
         return TaskItem(
             task_id=task_id,
             objective=planner_task.objective,
             priority=priority,
             dependencies=runtime_dependencies,
+            success_criteria=list(planner_task.success_criteria),
         )

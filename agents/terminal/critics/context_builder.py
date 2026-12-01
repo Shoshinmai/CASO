@@ -4,9 +4,7 @@ from typing import Any
 
 from agents.terminal.critics.models import CriticContext
 from agents.terminal.runtime.events import RuntimeEvent
-from agents.terminal.runtime.plan_execution_outcome import (
-    PlanExecutionOutcome,
-)
+from agents.terminal.runtime.plan_execution_outcome import PlanExecutionOutcome
 from agents.terminal.state import TerminalState
 from agents.terminal.task_plan.manager import TaskPlanManager
 from agents.terminal.task_plan.models import TaskPlan
@@ -45,9 +43,7 @@ def build_critic_context(
     )
 
     if task_plan is None:
-        raise ValueError(
-            "Cannot build CriticContext without a TaskPlan."
-        )
+        raise ValueError("Cannot build CriticContext without a TaskPlan.")
 
     plan_execution_outcome = state.get(
         "plan_execution_outcome",
@@ -105,25 +101,35 @@ def build_critic_context(
 
     is_plan_exhausted_review = (
         runtime_state is not None
-        and runtime_state.last_event
-        == RuntimeEvent.PLAN_EXHAUSTED
+        and runtime_state.last_event == RuntimeEvent.PLAN_EXHAUSTED
     )
 
     if is_plan_exhausted_review:
 
-        return CriticContext(
-            overall_goal=overall_goal,
+        # ------------------------------------------------------
+        # When a preserved execution boundary exists (for example
+        # a completion claim refused for missing confirmations),
+        # show the actual outcome data with its task-attributed
+        # evidence instead of a canned description.
+        # ------------------------------------------------------
 
-            task_plan_summary=task_plan_summary,
-
-            plan_execution_outcome=(
+        if plan_execution_outcome is not None:
+            exhausted_outcome = _format_plan_execution_outcome(
+                plan_execution_outcome,
+            )
+        else:
+            exhausted_outcome = (
                 "PLAN_EXHAUSTED: every task currently contained "
                 "in the rolling TaskPlan has reached COMPLETED. "
                 "This is a deterministic TaskPlan state only. "
                 "It does NOT establish that the user's overall "
                 "goal has been achieved."
-            ),
+            )
 
+        return CriticContext(
+            overall_goal=overall_goal,
+            task_plan_summary=task_plan_summary,
+            plan_execution_outcome=exhausted_outcome,
             current_objective=(
                 "The rolling TaskPlan has been exhausted. "
                 "Perform the final semantic evaluation of the "
@@ -133,7 +139,6 @@ def build_critic_context(
                 "requirement of the user's goal has actually "
                 "been satisfied."
             ),
-
             remaining_objectives=(
                 "No unfinished TaskPlan objectives remain.\n\n"
                 "The absence of unfinished TaskPlan objectives "
@@ -141,11 +146,8 @@ def build_critic_context(
                 "goal is complete. Independently verify the "
                 "goal against concrete execution evidence."
             ),
-
             execution_summary=execution_summary,
-
             active_memory=active_memory,
-
             artifact_catalog=artifact_catalog,
         )
 
@@ -186,25 +188,18 @@ def build_critic_context(
 
     return CriticContext(
         overall_goal=overall_goal,
-
         task_plan_summary=task_plan_summary,
-
         plan_execution_outcome=(
             "The runtime is reviewing the current task "
             "using the existing single-task execution path."
         ),
-
         current_objective=current_task.objective,
-
         remaining_objectives=_build_remaining_objectives(
             task_plan=task_plan,
             current_task_id=current_task.task_id,
         ),
-
         execution_summary=execution_summary,
-
         active_memory=active_memory,
-
         artifact_catalog=artifact_catalog,
     )
 
@@ -232,31 +227,24 @@ def _build_concurrent_critic_context(
 
     return CriticContext(
         overall_goal=task_plan.goal,
-
         task_plan_summary=task_plan_summary,
-
         plan_execution_outcome=(
             _format_plan_execution_outcome(
                 outcome,
             )
         ),
-
         current_objective=(
             _build_concurrent_execution_situation(
                 outcome,
             )
         ),
-
         remaining_objectives=(
             _build_remaining_objectives_for_plan(
                 task_plan,
             )
         ),
-
         execution_summary=execution_summary,
-
         active_memory=active_memory,
-
         artifact_catalog=artifact_catalog,
     )
 
@@ -331,10 +319,7 @@ def _format_plan_execution_outcome(
     ]
 
     if outcome.completed_task_ids:
-        lines.extend(
-            f"- {task_id}"
-            for task_id in outcome.completed_task_ids
-        )
+        lines.extend(f"- {task_id}" for task_id in outcome.completed_task_ids)
     else:
         lines.append("- None")
 
@@ -346,10 +331,7 @@ def _format_plan_execution_outcome(
     )
 
     if outcome.failed_task_ids:
-        lines.extend(
-            f"- {task_id}"
-            for task_id in outcome.failed_task_ids
-        )
+        lines.extend(f"- {task_id}" for task_id in outcome.failed_task_ids)
     else:
         lines.append("- None")
 
@@ -361,10 +343,7 @@ def _format_plan_execution_outcome(
     )
 
     if outcome.blocked_task_ids:
-        lines.extend(
-            f"- {task_id}"
-            for task_id in outcome.blocked_task_ids
-        )
+        lines.extend(f"- {task_id}" for task_id in outcome.blocked_task_ids)
     else:
         lines.append("- None")
 
@@ -376,10 +355,7 @@ def _format_plan_execution_outcome(
     )
 
     if outcome.cancelled_task_ids:
-        lines.extend(
-            f"- {task_id}"
-            for task_id in outcome.cancelled_task_ids
-        )
+        lines.extend(f"- {task_id}" for task_id in outcome.cancelled_task_ids)
     else:
         lines.append("- None")
 
@@ -398,77 +374,48 @@ def _format_plan_execution_outcome(
 
         for task_id, result in outcome.task_results.items():
 
-            lines.append(
-                f"- Task: {task_id}"
-            )
+            lines.append(f"- Task: {task_id}")
 
-            lines.append(
-                f"  Task status: {result.status.value}"
-            )
+            lines.append(f"  Task status: {result.status.value}")
 
             if result.error:
-                lines.append(
-                    f"  Worker error: {result.error}"
-                )
+                lines.append(f"  Worker error: {result.error}")
 
             # --------------------------------------------------
             # RuntimeProcessingResult evidence
             # --------------------------------------------------
 
-            processing_results = (
-                result.processing_results
-            )
+            processing_results = result.processing_results
 
             if processing_results:
 
-                lines.append(
-                    "  Processing results:"
-                )
+                lines.append("  Processing results:")
 
                 for index, processed in enumerate(
                     processing_results,
                     start=1,
                 ):
 
-                    normalized = (
-                        processed.normalized_result
-                    )
+                    normalized = processed.normalized_result
 
-                    execution = (
-                        normalized.execution
-                    )
+                    execution = normalized.execution
 
                     lines.append(
-                        f"    [{index}] Tool: "
-                        f"{normalized.context.tool_name}"
+                        f"    [{index}] Tool: " f"{normalized.context.tool_name}"
                     )
 
-                    lines.append(
-                        "        Execution success: "
-                        f"{execution.success}"
-                    )
+                    lines.append("        Execution success: " f"{execution.success}")
 
-                    lines.append(
-                        "        Progress made: "
-                        f"{execution.progress_made}"
-                    )
+                    lines.append("        Progress made: " f"{execution.progress_made}")
 
                     if execution.return_code is not None:
-                        lines.append(
-                            "        Return code: "
-                            f"{execution.return_code}"
-                        )
+                        lines.append("        Return code: " f"{execution.return_code}")
 
                     if execution.message:
-                        lines.append(
-                            "        Message: "
-                            f"{execution.message}"
-                        )
+                        lines.append("        Message: " f"{execution.message}")
 
                     if execution.stdout:
-                        lines.append(
-                            "        stdout:"
-                        )
+                        lines.append("        stdout:")
 
                         lines.append(
                             _indent_text(
@@ -478,9 +425,7 @@ def _format_plan_execution_outcome(
                         )
 
                     if execution.stderr:
-                        lines.append(
-                            "        stderr:"
-                        )
+                        lines.append("        stderr:")
 
                         lines.append(
                             _indent_text(
@@ -495,16 +440,11 @@ def _format_plan_execution_outcome(
 
                     if normalized.facts:
 
-                        lines.append(
-                            "        Facts:"
-                        )
+                        lines.append("        Facts:")
 
                         for fact in normalized.facts:
 
-                            lines.append(
-                                "          - "
-                                f"{fact.statement}"
-                            )
+                            lines.append("          - " f"{fact.statement}")
 
                     # ------------------------------------------
                     # Discovered resources
@@ -512,13 +452,9 @@ def _format_plan_execution_outcome(
 
                     if normalized.resources:
 
-                        lines.append(
-                            "        Resources:"
-                        )
+                        lines.append("        Resources:")
 
-                        for resource in (
-                            normalized.resources
-                        ):
+                        for resource in normalized.resources:
 
                             lines.append(
                                 "          - "
@@ -530,18 +466,14 @@ def _format_plan_execution_outcome(
                     # Artifact decision
                     # ------------------------------------------
 
-                    artifact_decision = (
-                        processed.artifact_decision
+                    artifact_decision = processed.artifact_decision
+
+                    lines.append(
+                        "        Artifact action: " f"{artifact_decision.action.value}"
                     )
 
                     lines.append(
-                        "        Artifact action: "
-                        f"{artifact_decision.action.value}"
-                    )
-
-                    lines.append(
-                        "        Artifact reason: "
-                        f"{artifact_decision.reason}"
+                        "        Artifact reason: " f"{artifact_decision.reason}"
                     )
 
                     if artifact_decision.artifact:
@@ -555,34 +487,21 @@ def _format_plan_execution_outcome(
                     # Memory update proposal
                     # ------------------------------------------
 
-                    memory_update = (
-                        processed.memory_update
-                    )
+                    memory_update = processed.memory_update
 
                     if memory_update.known_facts:
 
-                        lines.append(
-                            "        Memory known facts:"
-                        )
+                        lines.append("        Memory known facts:")
 
-                        for fact in (
-                            memory_update.known_facts
-                        ):
+                        for fact in memory_update.known_facts:
 
-                            lines.append(
-                                "          - "
-                                f"{fact.statement}"
-                            )
+                            lines.append("          - " f"{fact.statement}")
 
                     if memory_update.discovered_resources:
 
-                        lines.append(
-                            "        Memory resources:"
-                        )
+                        lines.append("        Memory resources:")
 
-                        for resource in (
-                            memory_update.discovered_resources
-                        ):
+                        for resource in memory_update.discovered_resources:
 
                             lines.append(
                                 "          - "
@@ -592,45 +511,27 @@ def _format_plan_execution_outcome(
 
                     if memory_update.completed_work:
 
-                        lines.append(
-                            "        Completed work:"
-                        )
+                        lines.append("        Completed work:")
 
-                        for work in (
-                            memory_update.completed_work
-                        ):
+                        for work in memory_update.completed_work:
 
-                            lines.append(
-                                f"          - {work}"
-                            )
+                            lines.append(f"          - {work}")
 
                     if memory_update.unresolved_needs:
 
-                        lines.append(
-                            "        Unresolved needs:"
-                        )
+                        lines.append("        Unresolved needs:")
 
-                        for need in (
-                            memory_update.unresolved_needs
-                        ):
+                        for need in memory_update.unresolved_needs:
 
-                            lines.append(
-                                f"          - {need}"
-                            )
+                            lines.append(f"          - {need}")
 
                     if memory_update.evidence:
 
-                        lines.append(
-                            "        Evidence:"
-                        )
+                        lines.append("        Evidence:")
 
-                        for evidence in (
-                            memory_update.evidence
-                        ):
+                        for evidence in memory_update.evidence:
 
-                            lines.append(
-                                f"          - {evidence}"
-                            )
+                            lines.append(f"          - {evidence}")
 
             else:
 
@@ -643,9 +544,7 @@ def _format_plan_execution_outcome(
                 # of goal completion.
                 # --------------------------------------------------
 
-                lines.append(
-                    "  Processing results: None"
-                )
+                lines.append("  Processing results: None")
 
             # --------------------------------------------------
             # Legacy/general result payload
@@ -666,8 +565,7 @@ def _format_plan_execution_outcome(
                     # Only expose additional fields.
                     additional_payload = {
                         key: value
-                        for key, value
-                        in result_payload.items()
+                        for key, value in result_payload.items()
                         if key
                         not in {
                             "processing_results",
@@ -676,24 +574,18 @@ def _format_plan_execution_outcome(
 
                     if additional_payload:
 
-                        lines.append(
-                            "  Additional worker result:"
-                        )
+                        lines.append("  Additional worker result:")
 
                         lines.append(
                             _indent_text(
-                                str(
-                                    additional_payload
-                                ),
+                                str(additional_payload),
                                 indent="    ",
                             )
                         )
 
                 else:
 
-                    lines.append(
-                        "  Worker result:"
-                    )
+                    lines.append("  Worker result:")
 
                     lines.append(
                         _indent_text(
@@ -727,10 +619,7 @@ def _indent_text(
 
     text = str(value)
 
-    return "\n".join(
-        indent + line
-        for line in text.splitlines()
-    )
+    return "\n".join(indent + line for line in text.splitlines())
 
 
 def _build_remaining_objectives_for_plan(
@@ -755,9 +644,7 @@ def _build_remaining_objectives_for_plan(
 
     if remaining_tasks:
 
-        lines = [
-            "Unfinished TaskPlan objectives:"
-        ]
+        lines = ["Unfinished TaskPlan objectives:"]
 
         for index, task in enumerate(
             remaining_tasks,
@@ -767,14 +654,12 @@ def _build_remaining_objectives_for_plan(
             lines.append(
                 f"{index}. "
                 f"[{task.status.value}] "
+                f"[{task.task_id}] "
                 f"{task.objective}"
             )
 
             if task.dependencies:
-                lines.append(
-                    "   depends on: "
-                    + ", ".join(task.dependencies)
-                )
+                lines.append("   depends on: " + ", ".join(task.dependencies))
 
         return "\n".join(lines)
 
@@ -821,9 +706,7 @@ def _build_remaining_objectives(
         remaining_tasks,
         start=1,
     ):
-        lines.append(
-            f"{index}. {task.objective}"
-        )
+        lines.append(f"{index}. [{task.task_id}] {task.objective}")
 
     return "\n".join(lines)
 
@@ -865,29 +748,17 @@ def _build_execution_summary(
     if workflow.steps:
 
         workflow_lines.append("")
-        workflow_lines.append(
-            "Workflow Steps:"
-        )
+        workflow_lines.append("Workflow Steps:")
 
         for index, step in enumerate(
             workflow.steps,
             start=1,
         ):
 
-            workflow_lines.append(
-                f"{index}. {step.description}"
-            )
+            workflow_lines.append(f"{index}. {step.description}")
 
-            workflow_lines.append(
-                f"   Capability: {step.capability}"
-            )
+            workflow_lines.append(f"   Capability: {step.capability}")
 
-            workflow_lines.append(
-                f"   Status: {step.status.value}"
-            )
+            workflow_lines.append(f"   Status: {step.status.value}")
 
-    return (
-        summary
-        + "\n"
-        + "\n".join(workflow_lines)
-    )
+    return summary + "\n" + "\n".join(workflow_lines)

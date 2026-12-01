@@ -1,16 +1,9 @@
 from __future__ import annotations
 
 from agents.terminal.memory import artifact_store
-from agents.terminal.memory.execution_manager import (
-    ExecutionMemoryManager,
-)
-from agents.terminal.models import (
-    ArtifactReference,
-    MemoryScope,
-)
-from agents.terminal.result_processing.models import (
-    ArtifactAction,
-)
+from agents.terminal.memory.execution_manager import ExecutionMemoryManager
+from agents.terminal.models import ArtifactReference, MemoryScope
+from agents.terminal.result_processing.models import ArtifactAction
 from agents.terminal.result_processing.state_mutator import mutate_state
 from agents.terminal.runtime.concurrent_reconciliation import (
     ConcurrentReconciliationResult,
@@ -19,12 +12,10 @@ from agents.terminal.runtime.task_execution import (
     TaskExecutionResult,
     TaskExecutionStatus,
 )
-from agents.terminal.task_plan.manager import (
-    TaskPlanManager,
-)
-from agents.terminal.task_plan.models import (
-    TaskPlan,
-)
+from agents.terminal.task_plan.manager import TaskPlanManager
+from agents.terminal.task_plan.models import TaskPlan
+
+MAX_TASK_EVIDENCE_ENTRIES = 12
 
 
 class TaskResultReconciler:
@@ -79,10 +70,7 @@ class TaskResultReconciler:
         # Wave identity
         # ======================================================
 
-        wave_task_ids = [
-            result.task_id
-            for result in results
-        ]
+        wave_task_ids = [result.task_id for result in results]
 
         print(
             f"\n[RECONCILER] "
@@ -91,10 +79,7 @@ class TaskResultReconciler:
             f"results={len(results)}"
         )
 
-        print(
-            "[RECONCILER] "
-            f"Wave tasks: {wave_task_ids}"
-        )
+        print("[RECONCILER] " f"Wave tasks: {wave_task_ids}")
 
         # ------------------------------------------------------
         # Validate that all results belong to this plan.
@@ -186,10 +171,7 @@ class TaskResultReconciler:
                 TaskPlanManager.fail_task(
                     plan=plan,
                     task_id=result.task_id,
-                    reason=(
-                        result.error
-                        or "Task execution failed."
-                    ),
+                    reason=(result.error or "Task execution failed."),
                 )
 
                 continue
@@ -219,28 +201,19 @@ class TaskResultReconciler:
         # ExecutionMemoryManager.current_attempt().
         # ======================================================
 
-        print(
-            "[RECONCILER] "
-            "Beginning artifact/memory reconciliation."
-        )
+        print("[RECONCILER] " "Beginning artifact/memory reconciliation.")
 
         for result in results:
 
-            reconciliation = (
-                TaskResultReconciler._reconcile_artifacts(
-                    result=result,
-                    state=state,
-                )
+            reconciliation = TaskResultReconciler._reconcile_artifacts(
+                result=result,
+                state=state,
             )
 
-            merged_attempt_ids.extend(
-                reconciliation["merged_attempt_ids"]
-            )
+            merged_attempt_ids.extend(reconciliation["merged_attempt_ids"])
 
-            persisted_artifact_ids.extend(
-                reconciliation["persisted_artifact_ids"]
-            )
-        
+            persisted_artifact_ids.extend(reconciliation["persisted_artifact_ids"])
+
         # ======================================================
         # 2B. Reconcile Active Task Memory
         # ======================================================
@@ -262,13 +235,27 @@ class TaskResultReconciler:
         )
 
         # ======================================================
+        # 2C. Attribute execution evidence to tasks
+        # ======================================================
+        #
+        # Each result's evidence is recorded on the authoritative
+        # TaskItem so the Critic and Planner evaluate success
+        # criteria against evidence attributed to the task that
+        # produced it, not against pooled execution output.
+        # ======================================================
+
+        for result in results:
+
+            TaskResultReconciler._attribute_task_evidence(
+                plan=plan,
+                result=result,
+            )
+
+        # ======================================================
         # 3. Recompute readiness AFTER the entire wave
         # ======================================================
 
-        print(
-            "[RECONCILER] "
-            "Updating task readiness after complete wave."
-        )
+        print("[RECONCILER] " "Updating task readiness after complete wave.")
 
         TaskPlanManager.update_task_readiness(
             plan=plan,
@@ -278,10 +265,8 @@ class TaskResultReconciler:
         # 4. Mark tasks blocked by failed/cancelled dependencies
         # ======================================================
 
-        blocked_tasks = (
-            TaskPlanManager.get_blocked_tasks(
-                plan=plan,
-            )
+        blocked_tasks = TaskPlanManager.get_blocked_tasks(
+            plan=plan,
         )
 
         print(
@@ -295,10 +280,7 @@ class TaskResultReconciler:
             TaskPlanManager.block_task(
                 plan=plan,
                 task_id=task.task_id,
-                blocker=(
-                    "A required dependency did not complete "
-                    "successfully."
-                ),
+                blocker=("A required dependency did not complete " "successfully."),
             )
 
         # ======================================================
@@ -310,21 +292,13 @@ class TaskResultReconciler:
         # iteration will observe.
         # ======================================================
 
-        ready_tasks = (
-            TaskPlanManager.get_ready_tasks(
-                plan=plan,
-            )
+        ready_tasks = TaskPlanManager.get_ready_tasks(
+            plan=plan,
         )
 
-        newly_ready_task_ids = [
-            task.task_id
-            for task in ready_tasks
-        ]
+        newly_ready_task_ids = [task.task_id for task in ready_tasks]
 
-        blocked_task_ids = [
-            task.task_id
-            for task in blocked_tasks
-        ]
+        blocked_task_ids = [task.task_id for task in blocked_tasks]
 
         # ======================================================
         # 6. Recompute plan terminal state
@@ -333,10 +307,7 @@ class TaskResultReconciler:
         if TaskPlanManager.is_plan_complete(
             plan=plan,
         ):
-            print(
-                "[RECONCILER] "
-                "Plan is complete."
-            )
+            print("[RECONCILER] " "Plan is complete.")
 
             TaskPlanManager.complete_plan(
                 plan=plan,
@@ -348,58 +319,31 @@ class TaskResultReconciler:
 
         reconciliation = ConcurrentReconciliationResult(
             wave_task_ids=wave_task_ids,
-            reconciled_task_ids=[
-                result.task_id
-                for result in results
-            ],
+            reconciled_task_ids=[result.task_id for result in results],
             newly_ready_task_ids=newly_ready_task_ids,
             blocked_task_ids=blocked_task_ids,
             merged_attempt_ids=merged_attempt_ids,
             persisted_artifact_ids=persisted_artifact_ids,
         )
 
-        print(
-            "\n[RECONCILER] "
-            "Wave reconciliation complete."
-        )
+        print("\n[RECONCILER] " "Wave reconciliation complete.")
+
+        print(f"[RECONCILER] " f"wave={reconciliation.wave_task_ids}")
+
+        print(f"[RECONCILER] " f"reconciled=" f"{reconciliation.reconciled_task_ids}")
+
+        print(f"[RECONCILER] " f"ready=" f"{reconciliation.newly_ready_task_ids}")
+
+        print(f"[RECONCILER] " f"blocked=" f"{reconciliation.blocked_task_ids}")
 
         print(
-            f"[RECONCILER] "
-            f"wave={reconciliation.wave_task_ids}"
+            f"[RECONCILER] " f"merged_attempts=" f"{reconciliation.merged_attempt_ids}"
         )
 
-        print(
-            f"[RECONCILER] "
-            f"reconciled="
-            f"{reconciliation.reconciled_task_ids}"
-        )
-
-        print(
-            f"[RECONCILER] "
-            f"ready="
-            f"{reconciliation.newly_ready_task_ids}"
-        )
-
-        print(
-            f"[RECONCILER] "
-            f"blocked="
-            f"{reconciliation.blocked_task_ids}"
-        )
-
-        print(
-            f"[RECONCILER] "
-            f"merged_attempts="
-            f"{reconciliation.merged_attempt_ids}"
-        )
-
-        print(
-            f"[RECONCILER] "
-            f"artifacts="
-            f"{reconciliation.persisted_artifact_ids}"
-        )
+        print(f"[RECONCILER] " f"artifacts=" f"{reconciliation.persisted_artifact_ids}")
 
         return reconciliation
-    
+
     @staticmethod
     def _reconcile_active_memory(
         *,
@@ -431,10 +375,7 @@ class TaskResultReconciler:
                 "TerminalState does not contain active_memory."
             )
 
-        print(
-            "\n[ACTIVE MEMORY] "
-            "Beginning wave memory reconciliation."
-        )
+        print("\n[ACTIVE MEMORY] " "Beginning wave memory reconciliation.")
 
         total_processing_results = 0
         total_memory_proposals = 0
@@ -448,14 +389,10 @@ class TaskResultReconciler:
                 f"{len(result.processing_results)}"
             )
 
-            for index, processing_result in enumerate(
-                result.processing_results
-            ):
+            for index, processing_result in enumerate(result.processing_results):
                 total_processing_results += 1
 
-                proposal = (
-                    processing_result.memory_update
-                )
+                proposal = processing_result.memory_update
 
                 if proposal is None:
                     print(
@@ -507,6 +444,75 @@ class TaskResultReconciler:
         )
 
     @staticmethod
+    def _attribute_task_evidence(
+        *,
+        plan: TaskPlan,
+        result: TaskExecutionResult,
+    ) -> None:
+        """
+        Record bounded, task-attributed evidence on the TaskItem.
+
+        Sources, in deterministic order:
+
+            - memory-update proposal evidence,
+            - execution messages,
+            - persisted artifact summaries,
+            - worker error information.
+
+        The TaskPlan summary renders these entries directly, so a
+        reviewer can adjudicate a task's success criteria against
+        evidence that names the task that produced it.
+
+        The list is bounded: reconciliation keeps only the most
+        recent entries.
+        """
+
+        task = TaskPlanManager.get_task(
+            plan=plan,
+            task_id=result.task_id,
+        )
+
+        entries: list[str] = []
+
+        for processed in result.processing_results:
+
+            proposal = processed.memory_update
+
+            entries.extend(
+                str(line).strip() for line in proposal.evidence if str(line).strip()
+            )
+
+            normalized = processed.normalized_result
+
+            execution = normalized.execution
+
+            if execution.message and execution.message.strip():
+                entries.append(
+                    f"{normalized.context.tool_name}: " f"{execution.message.strip()}"
+                )
+
+            decision = processed.artifact_decision
+
+            if (
+                decision.action == ArtifactAction.STORE
+                and decision.artifact is not None
+            ):
+                entries.append("artifact: " f"{decision.artifact.summary.strip()}")
+
+        if result.error and result.error.strip():
+
+            entries.append(f"error: {result.error.strip()}")
+
+        for entry in entries:
+
+            if entry not in task.evidence:
+                task.evidence.append(entry)
+
+        if len(task.evidence) > MAX_TASK_EVIDENCE_ENTRIES:
+
+            del task.evidence[:-MAX_TASK_EVIDENCE_ENTRIES]
+
+    @staticmethod
     def _reconcile_artifacts(
         *,
         result: TaskExecutionResult,
@@ -525,13 +531,9 @@ class TaskResultReconciler:
         Concurrent workers never depend on completion order.
         """
 
-        artifact_references = state[
-            "artifact_references"
-        ]
+        artifact_references = state["artifact_references"]
 
-        execution_memory = state[
-            "execution_memory"
-        ]
+        execution_memory = state["execution_memory"]
 
         merged_attempt_ids: list[str] = []
 
@@ -567,8 +569,7 @@ class TaskResultReconciler:
 
             if (
                 result.execution_attempt_id is not None
-                and attempt.attempt_id
-                != result.execution_attempt_id
+                and attempt.attempt_id != result.execution_attempt_id
             ):
                 raise ValueError(
                     "TaskExecutionResult execution attempt "
@@ -584,9 +585,7 @@ class TaskResultReconciler:
                 attempt=attempt,
             )
 
-            merged_attempt_ids.append(
-                attempt.attempt_id
-            )
+            merged_attempt_ids.append(attempt.attempt_id)
 
             print(
                 f"[MEMORY] "
@@ -608,13 +607,9 @@ class TaskResultReconciler:
         # 2. Persist stored artifact candidates.
         # ======================================================
 
-        for processing_result in (
-            result.processing_results
-        ):
+        for processing_result in result.processing_results:
 
-            decision = (
-                processing_result.artifact_decision
-            )
+            decision = processing_result.artifact_decision
 
             print(
                 f"[ARTIFACT] "
@@ -666,9 +661,7 @@ class TaskResultReconciler:
                 },
             )
 
-            persisted_artifact_ids.append(
-                artifact_id
-            )
+            persisted_artifact_ids.append(artifact_id)
 
             print(
                 f"[ARTIFACT] "
@@ -686,12 +679,7 @@ class TaskResultReconciler:
                 artifact_id=artifact_id,
                 artifact_type=artifact.artifact_type,
                 summary=artifact.summary,
-                source=(
-                    processing_result
-                    .normalized_result
-                    .context
-                    .tool_name
-                ),
+                source=(processing_result.normalized_result.context.tool_name),
                 scope=MemoryScope.TASK,
             )
 
@@ -700,17 +688,13 @@ class TaskResultReconciler:
             # --------------------------------------------------
 
             already_present = any(
-                existing.artifact_id
-                == reference.artifact_id
-                for existing
-                in artifact_references
+                existing.artifact_id == reference.artifact_id
+                for existing in artifact_references
             )
 
             if not already_present:
 
-                artifact_references.append(
-                    reference
-                )
+                artifact_references.append(reference)
 
                 print(
                     f"[ARTIFACT] "

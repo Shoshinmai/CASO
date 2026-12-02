@@ -1,0 +1,944 @@
+# Investigation State and Decision Continuity
+## A lifecycle analysis of the Terminal Agent's decision-making and information retention
+
+**Project:** CASO — Terminal Agent  
+**Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
+**Report type:** Architectural diagnosis and design proposal  
+**Status:** Investigation complete; design amendment proposed; implementation not started
+
+---
+
+## 1. Executive Summary
+
+The Terminal Agent currently has mechanisms for executing capabilities, recording observations, retaining artifacts, consulting a critic, and preventing certain repeated actions. Prototype 3 introduces a more structured information system for extracting, retaining, and retrieving evidence.
+
+However, these mechanisms do not yet form a continuous lifecycle.
+
+The agent can retain information about what happened without consistently preserving the structured progress of the investigation that produced that information. As a result, previously acquired information does not always constrain or improve subsequent decisions.
+
+This problem appeared in two different agent runs:
+
+- A code-intelligence investigation completed successfully but required repeated discovery and retrieval. Previously established information was not consistently represented as accumulated investigation progress.
+- A Steam-games discovery run encountered repeated requests, duplicate blocks, incomplete-search interpretation problems, and weak adaptation to critic feedback. It eventually found useful information, but its final status and completion semantics did not establish that the entire objective had been satisfied.
+
+The code inspection confirms several implementation gaps:
+
+1. The active agentic-loop execution path is disconnected from Prototype 3's evidence-extraction pipeline.
+2. The standalone runner maintains recent action history locally but does not populate the state field consumed by the context builder.
+3. Existing observation and tool-result records do not constitute a complete structured attempt history.
+4. Duplicate-action prevention does not guarantee meaningful investigation progress.
+5. Critic advice is retained, but its disposition and influence on subsequent decisions are not explicitly recorded.
+6. The graph critic node does not increment its top-level response counter.
+7. There is no application-level overall decision budget in the inspected standalone or graph control paths.
+8. The graph defines a `MemorySaver`, but the active graph compilation does not wire it in.
+
+The central diagnosis is:
+
+> The system records observations and execution events, but does not consistently maintain an explicit representation of what the investigation is trying to establish, what has already been established, what has been attempted, and how those attempts should constrain the next decision.
+
+This report proposes adding a distinct **Investigation State / Decision Continuity** responsibility to the Terminal Agent architecture.
+
+This is an extension to Prototype 3, not a replacement for its Evidence and Retrieval architecture.
+
+No implementation changes are proposed or performed by this report.
+
+---
+
+## 2. Scope and Investigation Method
+
+The investigation followed five lifecycle boundaries:
+
+1. Trace how a capability result becomes an observation and why it does not enter the current EvidenceStore.
+2. Trace how observations and action history reach the next main-agent decision in standalone and graph execution paths.
+3. Trace how duplicate blocks and failures affect subsequent decisions.
+4. Trace how critic feedback is persisted, presented, and accounted for.
+5. Establish where deterministic retry constraints and overall decision limits belong.
+
+The review focused on the current agentic-loop implementation, its state and observation models, result processing, evidence storage, retrieval contracts, and graph construction.
+
+The relevant files included:
+
+- `agents/terminal/agentic_loop/agentic_loop_runner.py`
+- `agents/terminal/agentic_loop/agentic_loop_nodes.py`
+- `agents/terminal/agentic_loop/agentic_loop_operations.py`
+- `agents/terminal/agentic_loop/agentic_loop_context.py`
+- `agents/terminal/agentic_loop/agentic_loop_models.py`
+- `agents/terminal/agentic_loop/agentic_loop_critic_models.py`
+- `agents/terminal/observer/agentic_loop_observation_models.py`
+- `agents/terminal/runtime_graph.py`
+- `agents/terminal/result_processing/processor.py`
+- `agents/terminal/result_processing/evidence/extractor.py`
+- `agents/terminal/evidence/store.py`
+- `agents/terminal/evidence/models.py`
+- `agents/terminal/retrieval/contracts.py`
+- `agents/terminal/retrieval/dense_lancedb.py`
+- `agents/terminal/memory/artifact_store.py`
+
+Two run reports were also considered:
+
+- `TIA_code_intelligence_run_problem_report.md`
+- `TIA_deferred_agent_run_analysis.md`
+
+### Evidence classification
+
+This report distinguishes:
+
+- **Confirmed:** Directly established by the inspected code or report.
+- **Inferred impact:** A reasonable consequence of the confirmed implementation, but not itself proven as the cause of a particular run symptom.
+- **Unknown:** Requires further runtime evidence, historical version comparison, or testing.
+
+This distinction is important. The run reports identify symptoms and possible causes; they do not independently prove every underlying implementation cause.
+
+---
+
+## 3. Capability Result to Observation: The Disconnected Evidence Lifecycle
+
+### 3.1 Active agentic-loop execution path
+
+The active agentic-loop path processes capability results through the following sequence:
+
+```text
+Capability invocation
+        |
+        v
+execute_selected_capability()
+        |
+        +--> Save raw result to ArtifactStore
+        |
+        +--> Create ToolResultRecord
+        |
+        +--> Create provisional ObservationRecord
+                    |
+                    v
+          analyze_capability_result()
+                    |
+                    v
+          Final ObservationRecord
+                    |
+                    v
+          Next main-agent decision
+```
+
+In the graph path, this work is divided between:
+
+- `agentic_loop_capability_node()`
+- `agentic_loop_tool_analyzer_node()`
+
+The standalone runner performs the corresponding operations directly.
+
+The result is represented through `ToolResultRecord` and `ObservationRecord`.
+
+### 3.2 Prototype 3 result-processing path
+
+Separately, Prototype 3 has a result-processing pipeline:
+
+```text
+Raw tool result
+        |
+        v
+normalize_result()
+        |
+        v
+Artifact decision
+        |
+        v
+Formatted observation
+        |
+        v
+Memory condensation
+        |
+        v
+extract_evidence()
+        |
+        v
+RuntimeProcessingResult
+        |
+        +--> normalized_result
+        +--> artifact_decision
+        +--> memory_update
+        +--> formatted_observation
+        +--> evidence[]
+```
+
+`process_tool_result()` returns the extracted EvidenceRecord objects in `RuntimeProcessingResult`.
+
+The processor is intentionally non-mutating. It does not itself write those records to EvidenceStore.
+
+### 3.3 Confirmed integration gap
+
+The active agentic-loop execution path does not call:
+
+- `process_tool_result()`
+- `extract_evidence()`
+
+It also does not write its results into the current EvidenceStore.
+
+Therefore, the existence of Prototype 3's evidence extractor does not mean that active agentic-loop executions are retained through that evidence pipeline.
+
+There are two separate missing connections:
+
+1. The active agentic loop does not use the Prototype 3 evidence-processing path.
+2. The processing path returns evidence but requires a caller to persist it.
+
+This is an integration gap between the runtime and the information system.
+
+### 3.4 Persistence qualification
+
+The current `InMemoryEvidenceStore` is process-local.
+
+The current `ArtifactStore` is also an in-memory dictionary.
+
+The LanceDB dense index provides persistent local index storage, but the Prototype 3 design identifies EvidenceStore as the authoritative owner of evidence.
+
+Consequently, the current in-memory EvidenceStore does not provide durable authoritative evidence records across process restarts.
+
+The eventual evidence-resolution path must ensure that a retrieved index hit can resolve to its authoritative EvidenceRecord after a process restart.
+
+This is a separate persistence concern and should not be confused with the investigation-continuity problem.
+
+---
+
+## 4. Observation and Action History: The Next Decision Context
+
+The standalone runner and graph path do not propagate action history in exactly the same way.
+
+### 4.1 Standalone runner
+
+The standalone runner maintains a local list:
+
+```python
+recent_actions: list[str] = []
+```
+
+It updates this list after capability executions, duplicate blocks, and critic consultations.
+
+However, the context builder reads the state field:
+
+```python
+state.get("agentic_loop_recent_actions")
+```
+
+The standalone runner does not copy its local `recent_actions` list into this state field before calling the next decision.
+
+**Confirmed finding:** The standalone runner maintains action summaries, but the dedicated recent-actions context field is not populated from that local list.
+
+Observations are still passed into the next decision. Some action information is therefore available through chronological observation content.
+
+The problem is that the intended structured recent-actions section is missing from the standalone decision context.
+
+### 4.2 Graph path
+
+The graph path uses state fields for observations and recent actions.
+
+The capability node appends action summaries and observations. The analyzer node replaces the provisional observation with its analyzed version. The decision node then passes the state and observations to `decide_next_action()`.
+
+The context builder reads the recent-action state field.
+
+The graph path therefore propagates recent-action summaries through the intended context mechanism.
+
+### 4.3 Existing records do not form a complete attempt ledger
+
+`ToolResultRecord` contains:
+
+- sequence,
+- tool name,
+- action signature,
+- outcome,
+- completeness,
+- storage status,
+- artifact reference or storage error,
+- error information.
+
+`ObservationRecord` contains:
+
+- sequence,
+- source,
+- source name,
+- action signature,
+- observation content,
+- related tool-result sequence,
+- truncation information,
+- artifact reference.
+
+These are useful execution and observation records.
+
+However, they do not preserve a complete structured account of the original request and its decision context.
+
+In particular, the action signature is a hash of the capability name and arguments. It can identify a repeated request, but it cannot reconstruct the original arguments.
+
+The records also do not provide a structured relationship between:
+
+- the question being investigated,
+- the reason for selecting an action,
+- the action's execution result,
+- the evidence produced,
+- the change in investigation progress.
+
+### 4.4 Inferred impact
+
+The model can receive chronological observations without receiving a clear representation of accumulated progress.
+
+This encourages rediscovery and repeated reasoning over earlier results.
+
+The issue is not necessarily that the agent has no memory. It is that retained information is not consistently transformed into a decision-relevant state.
+
+---
+
+## 5. Duplicate Blocks and Failure Handling
+
+The current implementation includes `should_block_repeated_action()`.
+
+It uses:
+
+- capability name,
+- a stable signature derived from sorted arguments,
+- previous observations with matching signatures,
+- failure markers in prior observation content,
+- retry-related language in the new rationale.
+
+Its broad behavior is:
+
+| Situation | Current behavior |
+|---|---|
+| First execution | Allowed |
+| Repeated identical request without retry justification | Blocked |
+| One justified retry after a recognized failure | Allowed |
+| Further identical repetition | Blocked |
+| Repetition after apparent success | Blocked |
+
+This is a useful deterministic safeguard.
+
+It should be preserved and improved rather than replaced with an LLM-only mechanism.
+
+### 5.1 Limitations
+
+**Failure detection is text-based.**
+
+The implementation searches observation text for failure markers such as `timeout`, `exception`, `failed`, and `"success": false`.
+
+It does not rely on a complete structured execution outcome to determine retry eligibility.
+
+**Retry justification is weakly defined.**
+
+The guard looks for retry-related language in the rationale. It does not establish that the retry addresses the previous failure or changes the execution approach meaningfully.
+
+**Blocking does not establish progress.**
+
+A blocked action creates another observation, but it does not update a structured question-level progress record.
+
+The next decision may know that the request was blocked without knowing which investigation question remains unresolved or which alternative approach is appropriate.
+
+### 5.2 Core distinction
+
+> Duplicate prevention is not the same as decision continuity.
+
+The duplicate guard prevents certain repeated executions. It does not ensure that the agent learns from previous attempts or converges toward an answer.
+
+---
+
+## 6. Critic Feedback: Persistence, Presentation, and Disposition
+
+The critic is advisory. The main agent remains responsible for deciding what to do with its recommendations.
+
+### 6.1 Existing critic state
+
+`CriticConsultationState` stores:
+
+- consultation status,
+- response count,
+- dialogue summary,
+- recent exchange,
+- last advice.
+
+The critic request can include:
+
+- goal,
+- question,
+- relevant observations,
+- recent actions,
+- proposed approach,
+- dialogue context.
+
+The critic response includes advice, uncertainty, and a follow-up question.
+
+The advice is rendered into feedback for the main-agent decision.
+
+### 6.2 Standalone runner
+
+The standalone runner updates its local critic state and feedback after a response.
+
+It also increments its top-level response counter when a response is received.
+
+### 6.3 Graph path counter discrepancy
+
+The graph critic node stores the updated critic state, but returns the existing top-level response counter unchanged.
+
+The relevant behavior is equivalent to:
+
+```python
+"agentic_loop_critic_responses_received": state.get(
+    "agentic_loop_critic_responses_received", 0
+),
+```
+
+The inner consultation state's response count can therefore increase while the top-level graph counter remains unchanged.
+
+**Confirmed finding:** The graph node does not increment this top-level counter.
+
+**Unknown:** Whether this exactly explains the zero response count in the Steam run. That requires verifying the code version used for that run and its runtime state.
+
+### 6.4 Missing advice disposition
+
+The current system records what the critic recommended.
+
+It does not explicitly record whether the main agent:
+
+- followed the recommendation,
+- rejected it,
+- deferred it,
+- had already attempted it,
+- selected a subsequent action because of it.
+
+This makes it difficult to determine whether critic feedback actually changed the investigation.
+
+The design should preserve the relationship between critic advice and the subsequent decision.
+
+---
+
+## 7. Decision Limits and Runtime Persistence
+
+### 7.1 Retry limits
+
+Retry eligibility should be enforced deterministically at the execution/control boundary.
+
+The main agent can propose an action and provide its rationale. The runtime should determine whether the action is permitted based on structured attempt history and retry policy.
+
+The existing duplicate guard is a starting point.
+
+### 7.2 Overall decision budget
+
+The standalone runner documents an unbounded loop until a terminal action or execution failure.
+
+The graph increments `agentic_loop_decisions_made`, but the inspected decision and routing path does not enforce an overall decision budget.
+
+This creates a distinction between counting decisions and limiting them.
+
+A counter alone does not prevent an unbounded loop.
+
+### 7.3 Graph checkpointer
+
+`runtime_graph.py` defines a `MemorySaver`, but the active graph compilation uses:
+
+```python
+runtime_graph = builder.compile()
+```
+
+The compile call does not pass the defined checkpointer.
+
+Thus, this module's active graph construction does not wire in that `MemorySaver`.
+
+An external deployment platform could provide additional checkpointing, but that is not established by this module.
+
+### 7.4 Responsibility boundaries
+
+| Responsibility | Appropriate owner |
+|---|---|
+| Decision budget configuration | Runtime/orchestration policy |
+| Decision and attempt counters | Structured loop state |
+| Retry eligibility | Deterministic execution/control policy |
+| Question progress | Investigation State |
+| Evidence interpretation | Information/evidence processing |
+| Relevant evidence retrieval | Retrieval subsystem |
+| Prompt context construction | Decision Context Builder |
+| Choosing the next investigative action | Main agent |
+
+Neither the EvidenceStore nor semantic retriever should enforce overall decision budgets.
+
+---
+
+## 8. Shared Root Causes and Independent Issues
+
+Not every problem identified in the run reports should be solved by adding Investigation State.
+
+| Finding | Root cause category | Relationship to Investigation State |
+|---|---|---|
+| Repeated discovery and rediscovery | Missing structured investigation progress | Directly addressed |
+| Standalone recent-action context omission | Runner/context integration mismatch | Requires a runner fix |
+| Agentic-loop results bypass EvidenceStore | Pipeline integration gap | Requires integration |
+| Processor does not persist emitted evidence | Persistence/integration gap | Requires a store write path |
+| Duplicate blocks without meaningful progress | Missing structured attempt and question state | Directly addressed |
+| Critic advice not visibly acted upon | Missing advice disposition | Directly addressed |
+| Graph critic counter remains unchanged | Counter implementation bug | Requires a code fix |
+| No application-level decision budget | Missing orchestration policy | Requires deterministic enforcement |
+| Incomplete searches treated as negative evidence | Evidence interpretation and coverage semantics | Partly addressed by explicit completeness state |
+| Incorrect timestamp conversions | Normalization/derived-fact correctness | Independent |
+| Manifest `StateFlags` interpretation | Domain-specific normalization | Independent |
+| Malformed structured output | Output parsing and repair diagnostics | Independent |
+| Execution termination treated as objective completion | Completion-gate integration | Independent |
+
+The new subsystem must not become a catch-all for analyzer, normalization, validation, or output-layer defects.
+
+Its responsibility is to connect the information those components produce to the progress and constraints of the investigation.
+
+---
+
+## 9. Proposed Design: Investigation State / Decision Continuity
+
+### 9.1 Purpose
+
+Add a distinct responsibility to the Terminal Agent information architecture:
+
+**Investigation State / Decision Continuity**
+
+Its purpose is to maintain a structured, evolving representation of the investigation across decisions.
+
+It should answer:
+
+- What questions are we trying to establish?
+- What has already been established?
+- What remains uncertain?
+- What actions have been attempted?
+- What happened during those attempts?
+- Which constraints should affect the next decision?
+- What advice was received, and how was it handled?
+
+This state should be larger and richer than the prompt context.
+
+The Decision Context Builder should create a bounded projection of it for the main agent.
+
+### 9.2 Conceptual architecture
+
+```text
+                    Agent Control Loop
+                            |
+                            v
+             Investigation State / Decision
+                       Continuity
+                            |
+                +-----------+-----------+
+                |                       |
+                v                       v
+          Information System      Execution Runtime
+                |                       |
+                |                       |
+          Evidence and             Capabilities
+          Retrieval                and Results
+                |                       |
+                +-----------+-----------+
+                            |
+                            v
+                Decision Context Builder
+                            |
+                            v
+                    Main Agent
+                            |
+                            v
+                    Next Decision
+```
+
+The Information System and Execution Runtime remain separate domains.
+
+Investigation State connects their outputs into a coherent representation of progress.
+
+### 9.3 Conceptual records
+
+The initial design should define four conceptual records.
+
+They do not all need to become persistent database models immediately.
+
+#### A. InvestigationQuestion
+
+Represents an information need or question that the investigation is trying to resolve.
+
+Suggested information:
+
+- question identifier,
+- question description,
+- current status,
+- supporting evidence references,
+- contradicting evidence references,
+- remaining uncertainties,
+- related attempts.
+
+Initial statuses:
+
+- `UNRESOLVED`
+- `PARTIALLY_ESTABLISHED`
+- `ESTABLISHED`
+- `VERIFIED`
+- `BLOCKED`
+
+The distinction between `ESTABLISHED` and `VERIFIED` matters.
+
+A finding can be supported by available evidence without having passed the required verification standard.
+
+#### B. ActionAttempt
+
+Represents one attempt to advance an investigation question.
+
+Suggested information:
+
+- attempt identifier,
+- related question identifiers,
+- capability name,
+- original arguments,
+- action signature,
+- rationale,
+- execution outcome,
+- completeness,
+- failure or block reason,
+- observation references,
+- artifact references,
+- evidence references.
+
+This record should link to existing observations, artifacts, and evidence rather than duplicating their full content.
+
+#### C. DecisionConstraint
+
+Represents a constraint that should affect subsequent action selection.
+
+Examples:
+
+- Do not repeat an identical blocked request without a changed approach.
+- A failed attempt requires a different strategy or a justified retry.
+- An incomplete search cannot establish that a resource does not exist.
+- A question cannot be marked verified without its required evidence.
+- Stop selecting actions when the decision budget is exhausted.
+
+Some constraints are deterministic runtime rules. Others may be informational constraints presented to the main agent.
+
+The distinction must be explicit.
+
+#### D. AdviceDisposition
+
+Represents what happened to a critic recommendation.
+
+Suggested information:
+
+- advice identifier,
+- critic recommendation,
+- uncertainty,
+- related question,
+- disposition,
+- reason for disposition,
+- subsequent action reference.
+
+Initial dispositions:
+
+- `FOLLOWED`
+- `REJECTED`
+- `DEFERRED`
+- `ALREADY_ADDRESSED`
+
+This makes the relationship between critic advice and subsequent action observable.
+
+### 9.4 Relationships
+
+The conceptual relationships are:
+
+```text
+Investigation
+    |
+    +--> InvestigationQuestion
+    |          |
+    |          +--> ActionAttempt
+    |          |       |
+    |          |       +--> Observation
+    |          |       +--> Artifact
+    |          |       +--> Evidence
+    |          |
+    |          +--> Supporting Evidence
+    |          +--> Contradicting Evidence
+    |
+    +--> DecisionConstraint
+    |
+    +--> AdviceDisposition
+                |
+                +--> Subsequent ActionAttempt
+```
+
+Evidence remains an independent information domain.
+
+Investigation State references evidence; it does not become the owner of evidence.
+
+---
+
+## 10. Proposed Lifecycle
+
+The following lifecycle should guide the eventual implementation.
+
+### Step 1: Establish investigation questions
+
+The system identifies the questions or information needs implied by the user's goal.
+
+These questions become the units of investigation progress.
+
+### Step 2: Build decision context
+
+The Decision Context Builder combines:
+
+- current investigation questions and statuses,
+- relevant evidence,
+- previous attempts,
+- execution constraints,
+- unresolved uncertainties,
+- critic advice and its disposition.
+
+It produces a bounded context for the main agent.
+
+### Step 3: Select an action
+
+The main agent chooses an action and provides a rationale.
+
+The action should be linked to one or more investigation questions where applicable.
+
+### Step 4: Enforce deterministic constraints
+
+Before execution, the runtime checks:
+
+- duplicate-action constraints,
+- retry eligibility,
+- capability restrictions,
+- decision budget,
+- other execution policies.
+
+The LLM proposes actions; deterministic code enforces these boundaries.
+
+### Step 5: Execute and record the attempt
+
+The runtime executes the capability and records the structured attempt.
+
+The record should preserve the original request and rationale, not only a hash.
+
+### Step 6: Process the result
+
+The result-processing pipeline produces:
+
+- normalized execution outcome,
+- observation,
+- artifact information,
+- extracted evidence,
+- completeness information.
+
+The active agentic-loop path must eventually be integrated with this pipeline.
+
+### Step 7: Update investigation progress
+
+Investigation State is updated using the attempt outcome and its linked observations and evidence.
+
+A failed or incomplete action must not automatically establish the target question.
+
+A successful execution must not automatically mean the objective has been verified.
+
+### Step 8: Record critic disposition
+
+If the critic provides advice, the system records how the main agent handles it and links the disposition to the subsequent action where appropriate.
+
+### Step 9: Build the next decision context
+
+The context builder projects the updated investigation state and relevant evidence into the next main-agent decision.
+
+The process repeats until a valid terminal condition or deterministic runtime limit is reached.
+
+---
+
+## 11. Deterministic Control Versus LLM Reasoning
+
+A key design rule is that the new subsystem must not turn every responsibility into an LLM call.
+
+| Responsibility | Deterministic or LLM? | Reason |
+|---|---|---|
+| Action signature calculation | Deterministic | Stable identity |
+| Attempt recording | Deterministic | Reliable history |
+| Decision counter | Deterministic | Runtime accounting |
+| Decision budget enforcement | Deterministic | Bounded execution |
+| Retry eligibility | Deterministic | Execution safety |
+| Evidence extraction | Primarily deterministic initially | Preserve source-grounded information |
+| Question identification | LLM-assisted where necessary | Semantic interpretation of user goals |
+| Question progress interpretation | LLM-assisted with evidence references and validation | Requires semantic assessment |
+| Evidence retrieval | Retrieval subsystem | Search and filtering |
+| Advice disposition | Main-agent decision, then structured recording | The main agent chooses whether to follow advice |
+| Final verification | Explicit verification policy, with deterministic checks where possible | Avoid equating execution termination with objective completion |
+
+The semantic model should not be responsible for enforcing retry limits or loop budgets.
+
+Likewise, deterministic code should not pretend to understand whether a complex investigative question has been semantically established merely because a tool returned successfully.
+
+---
+
+## 12. Relationship to Prototype 3
+
+The original Prototype 3 premise remains correct:
+
+> The model's context should be a projection of a larger information system.
+
+The proposed extension is that this larger system must preserve both:
+
+1. **What the agent discovered** — evidence, facts, resources, artifacts, and relationships.
+2. **How the investigation progressed** — questions, attempts, outcomes, constraints, and advice dispositions.
+
+The responsibilities remain distinct:
+
+| Existing Prototype 3 responsibility | Proposed treatment |
+|---|---|
+| EvidenceRecord | Preserve |
+| EvidenceStore | Preserve |
+| SearchDocument | Preserve |
+| DenseIndex | Preserve |
+| EvidenceRetriever | Preserve |
+| Repository/workspace isolation | Preserve |
+| Thread-level retrieval filtering | Preserve |
+| Evidence extraction | Integrate with the active execution path |
+| Decision Context Builder | Extend to project Investigation State |
+| Investigation State | Add as a new responsibility |
+| Self-improvement / global Agent Knowledge | Keep separate and deferred |
+
+Investigation State should not be implemented as another semantic index.
+
+It contains structured operational state that must be directly accessible and updated deterministically where appropriate.
+
+Semantic retrieval remains appropriate for discovering relevant evidence, not for enforcing execution constraints or reconstructing exact attempt counts.
+
+---
+
+## 13. Existing R1.3-C Gate Is Unchanged
+
+The current Prototype 3 design document marks R1.3-C as **IN PROGRESS**.
+
+Its existing completion requirements remain:
+
+1. Declare and pin the selected LanceDB dependency in `agents/terminal/requirements.txt`.
+2. Implement a stable repository/workspace identity-to-database-path resolver or factory.
+3. Ensure normal index construction uses that resolver.
+4. Add a workspace-isolation test proving separate workspaces cannot retrieve each other's index rows.
+5. Verify clean-environment installation and focused LanceDB tests using the declared dependencies.
+
+The existing thread-isolation test remains necessary and does not replace workspace isolation.
+
+**This report does not change, waive, reorder, or mark complete any R1.3-C requirement.**
+
+The Investigation State proposal is a separate architectural concern. It must not silently alter the existing retrieval work order.
+
+---
+
+## 14. Recommended Follow-up Work
+
+The implementation should not begin by creating all four records and wiring them into the runtime at once.
+
+A staged approach is safer.
+
+### Stage 1 — Design contracts
+
+- Define Investigation State ownership and lifecycle.
+- Define the four conceptual records.
+- Define links to existing observations, artifacts, and evidence.
+- Define which fields are authoritative and which are derived.
+- Define how question statuses are updated.
+- Define how advice disposition is recorded.
+- Define the boundary between deterministic constraints and LLM interpretation.
+
+### Stage 2 — Runtime integration analysis
+
+- Identify the shared boundary between standalone and graph execution.
+- Determine where a structured ActionAttempt should be created.
+- Determine where its result should update Investigation State.
+- Identify the correct integration point for `process_tool_result()`.
+- Define how EvidenceRecord persistence is invoked.
+- Ensure both execution paths produce equivalent investigation state.
+
+### Stage 3 — Minimal vertical implementation
+
+Begin with one complete lifecycle:
+
+```text
+Question
+   |
+   v
+ActionAttempt
+   |
+   v
+Capability execution
+   |
+   v
+Observation + Evidence
+   |
+   v
+Investigation State update
+   |
+   v
+Next decision context
+```
+
+The first implementation should prove that a previous attempt changes the next decision context in a structured and testable way.
+
+### Stage 4 — Control and critic integration
+
+- Replace text-only retry eligibility with structured outcome information.
+- Preserve duplicate-action protection.
+- Add decision-budget enforcement.
+- Record critic advice disposition.
+- Correct graph response accounting.
+- Test standalone and graph consistency.
+
+### Stage 5 — Investigation-level verification
+
+Test cases should establish that:
+
+- an incomplete search does not establish absence;
+- a failed attempt remains available to the next decision;
+- an identical blocked request does not repeatedly execute;
+- a justified retry can be distinguished from an unchanged repetition;
+- critic advice can be traced to its disposition and subsequent action;
+- evidence can be linked to the question it supports;
+- execution termination is not automatically interpreted as objective verification;
+- the decision budget is enforced independently of LLM behavior.
+
+---
+
+## 15. Open Questions
+
+The following decisions should be settled before implementation:
+
+1. Is Investigation State scoped to a single task/thread, with a separate repository-level knowledge domain?
+2. Should question status updates be proposed by the LLM and validated by deterministic rules, or should some status transitions be entirely deterministic?
+3. Which ActionAttempt fields must be persisted, and which can be reconstructed from existing execution records?
+4. Should critic advice disposition be recorded as part of the main-agent decision record or as a separate linked record?
+5. What is the authoritative lifecycle for evidence persistence and index projection?
+6. How should the system recover Investigation State when a process restarts?
+7. What is the appropriate relationship between the runtime decision budget and user-visible partial completion?
+
+These are design questions, not reasons to introduce speculative implementation fields immediately.
+
+---
+
+## 16. Final Conclusion
+
+The problems observed in the code-intelligence and Steam-games runs are not all caused by one defect.
+
+Some are independent implementation problems involving result processing, normalization, counters, completion semantics, and output validation.
+
+However, several of the most important decision-quality problems share a common architectural weakness:
+
+The agent does not maintain a sufficiently explicit representation of investigation progress across decisions.
+
+It can record observations, retain artifacts, block duplicate actions, and consult a critic. But these mechanisms do not yet form one coherent lifecycle that tells the next decision:
+
+- what is already known,
+- what remains unknown,
+- what has been tried,
+- why it was tried,
+- what happened,
+- what constraints now apply,
+- and what advice has or has not been acted upon.
+
+Prototype 3 should therefore be extended with **Investigation State / Decision Continuity**.
+
+The original evidence architecture remains valid. The proposed change adds the missing connection between acquired knowledge and the investigative process that produces it.
+
+> The information system must preserve not only what the agent discovered, but also the state of the investigation that produced those discoveries.
+
+That is the central architectural change recommended by this report.
+
+**Implementation status:** Not started.  
+**Design status:** Proposed; contracts and ownership require agreement.  
+**Prototype 3 R1.3-C:** Unchanged; existing validation gate remains in progress.

@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Design baseline before Prototype 3 implementation  
+> **Status:** Living design record; implementation in progress (R1.3-C)  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -3526,24 +3526,24 @@ Higher-capacity models remain candidates for later evaluation if R1.6 demonstrat
 
 ## R1.2-A
 
-- [ ] Implement deterministic SearchDocumentBuilder
-- [ ] Preserve paths/symbols/identifiers
-- [ ] Project relevant structured execution data
-- [ ] Define large-evidence handling boundary
-- [ ] Define stable document/chunk IDs
-- [ ] Add projection tests
+- [x] Implement deterministic SearchDocumentBuilder
+- [x] Preserve paths/symbols/identifiers
+- [x] Project relevant structured execution data
+- [x] Define large-evidence handling boundary
+- [x] Define stable document/chunk IDs
+- [ ] Add projection tests — existing tests still expect a single SearchDocument; their update is deferred (see Section 83).
 
 ## R1.2-B
 
-- [ ] Refine EmbeddingProvider to separate document/query embedding
-- [ ] Implement Qwen3EmbeddingProvider
-- [ ] Add provider configuration
-- [ ] Add batch embedding
-- [ ] Validate vector count
-- [ ] Validate vector dimensions
-- [ ] Handle empty input
-- [ ] Add provider tests
-- [ ] Keep index/backend integration out of R1.2
+- [x] Refine EmbeddingProvider to separate document/query embedding
+- [x] Implement Qwen3EmbeddingProvider
+- [x] Add provider configuration
+- [x] Add batch embedding
+- [x] Validate vector count
+- [x] Validate vector dimensions
+- [x] Handle empty input
+- [x] Add provider tests
+- [x] Keep index/backend integration out of R1.2
 
 ## R1.2 exit condition
 
@@ -3682,7 +3682,7 @@ R1.2 is therefore considered complete.
 
 # 70. R1.3 — Dense Semantic Retrieval
 
-**Status:** NEXT
+**Status:** IN PROGRESS (R1.3-C is the active gate)
 
 R1.3 starts from the validated embedding boundary and introduces the first actual dense retrieval implementation.
 
@@ -3739,7 +3739,7 @@ Only after that boundary is measured should lexical retrieval and hybrid fusion 
 ```
 R1.1 Contracts & Representation       COMPLETE
 R1.2 Projection + Embedding           COMPLETE
-R1.3 Dense Semantic Retrieval         NEXT
+R1.3 Dense Semantic Retrieval         IN PROGRESS
 R1.4 Lexical / BM25                   PLANNED
 R1.5 RRF Fusion                       PLANNED
 R1.6 Evaluation                       PLANNED
@@ -4201,6 +4201,8 @@ R1.3-H  Dense retrieval tests
 
 R1.3-C implementation must preserve the repository/workspace boundary and must not introduce a PC-global Evidence database.
 
+The workspace-path resolver now present for the authoritative SQLite EvidenceStore is a separate storage boundary. It does **not** resolve the LanceDB database path and does not satisfy the R1.3-C LanceDB resolver requirement.
+
 
 ---
 
@@ -4234,6 +4236,8 @@ Add and pin the selected LanceDB version in the Terminal Agent dependency manife
 `LanceDBConfig` accepts a caller-provided `db_path` and documents that it is expected to be repository/workspace scoped. `LanceDBDenseIndex` itself does not derive or validate that path from a stable repository/workspace identity. No factory/path resolver is currently wired into the retrieval subsystem.
 
 Consequently, the implementation can isolate two workspaces when callers deliberately pass different paths, but the code does not yet guarantee that normal callers will do so. The locked repository/workspace boundary is therefore a documented expectation, not yet an enforced construction path.
+
+The SQLite EvidenceStore has its own workspace-scoped path resolver. That resolver selects the authoritative SQLite database only; it does not initialize or resolve the LanceDB DenseIndex path and must not be counted toward this R1.3-C requirement.
 
 ### C. Missing workspace-isolation test
 
@@ -4269,3 +4273,105 @@ Complete the following in order before beginning R1.3-D (DenseIndexer):
 - [ ] **Verify clean-environment reproducibility:** install the Terminal Agent dependencies from the declared requirements and run the focused LanceDB retrieval tests in that environment.
 
 **Completion rule:** keep R1.3-C marked IN PROGRESS until every checkbox above passes. Only then mark R1.3-C COMPLETE and proceed to R1.3-D. The existing thread-isolation test remains necessary; it does not replace the separate workspace-isolation test.
+
+---
+
+# 83. R1.2 Implementation Synchronization — Evidence Retention and Search Projection
+
+**Date:** December 3, 2026
+
+**Branch:** `domain-expansion/knowledge-and-self-improvement-design`
+
+**Status:** Source implementation is present on this branch. The additions described below have not been independently test-verified as part of this documentation update.
+
+This section records the follow-on implementation that synchronizes the previously defined Evidence and SearchDocument contracts with the active Terminal Agent execution path. It does not change the formal R1.3-C completion gate.
+
+## 83.1 Active agentic-loop Evidence creation
+
+The active agentic loop now creates Evidence through:
+
+`agents/terminal/agentic_loop/evidence.py`
+
+The dedicated Evidence factory builds an EvidenceRecord from the original capability result and retains it through the shared execution operation.
+
+This implementation deliberately does **not** reconnect the legacy result-processing route:
+
+- `process_tool_result()`
+- `extract_evidence()`
+- the legacy extraction/normalization pipeline
+
+The Tool Analyzer remains responsible for producing bounded observations for the main agent. Its formatted observation is not substituted for the original capability result when constructing authoritative Evidence.
+
+The shared capability execution operation provides the retention path used by both standalone and graph execution.
+
+## 83.2 Authoritative SQLite EvidenceStore
+
+A persistent SQLite-backed EvidenceStore is now present:
+
+`agents/terminal/evidence/sqlite_store.py`
+
+Its responsibilities include:
+
+- persisting complete authoritative EvidenceRecord data;
+- deriving a deterministic SQLite database location from workspace identity;
+- isolating records by required `thread_id` within the workspace database;
+- supporting EvidenceRecord add, get, and list operations.
+
+The database is workspace-scoped, with thread-level isolation inside it. SQLite is the authoritative Evidence store; it is not the semantic vector index.
+
+The graph and standalone agentic-loop paths use the shared Evidence-retention operation. The legacy concurrent-execution path has also been moved to the shared workspace-scoped EvidenceStore construction path. This does not reconnect the legacy result-processing extractor to the agentic loop.
+
+The ArtifactStore remains a separate artifact-retention mechanism. Its current in-memory lifecycle should not be confused with the durable EvidenceRecord stored in SQLite.
+
+## 83.3 One-to-many SearchDocument projection
+
+The SearchDocument builder now exposes a one-to-many contract:
+
+`EvidenceRecord -> list[SearchDocument]`
+
+The implementation supports deterministic chunk projection while retaining the Evidence identity, thread scope, provenance, and resource metadata in the derived documents. Chunk/document identifiers are deterministic.
+
+The SearchDocument projection is derived data. It does not replace or mutate the authoritative EvidenceRecord.
+
+## 83.4 LanceDB metadata serialization
+
+The LanceDB row representation now serializes SearchDocument metadata into `metadata_json`.
+
+This is intended to preserve the document metadata through dense-index writes and reads. Compatibility/migration for LanceDB tables created with the previous row schema has not been addressed in this implementation slice and is explicitly deferred below.
+
+## 83.5 Deferred follow-up items
+
+The following items are intentionally deferred. They are not represented as completed, and none is an additional formal R1.3-C exit criterion:
+
+1. **SearchDocument test contract update.** Existing tests still assume that `SearchDocumentBuilder.build()` returns one SearchDocument rather than a list. The tests should be adapted to the one-to-many contract in a later test-maintenance step.
+2. **Standalone runner thread-ID timing.** The standalone runner currently resolves its thread ID eagerly, before it is known whether a capability execution requiring Evidence retention will occur. The lazy-resolution refinement is deferred.
+3. **Existing LanceDB schema compatibility.** Migration or compatibility handling for persistent tables created before `metadata_json` was added is deferred.
+4. **Additional SQLite and agentic-loop tests.** Focused tests for SQLite persistence/isolation and the agentic-loop Evidence-retention integration remain to be added or verified.
+
+These are follow-up quality, compatibility, and validation tasks. Their deferral does not waive the separate R1.3-C LanceDB requirements.
+
+## 83.6 R1.3-C boundary — unchanged
+
+The formal R1.3-C completion gate in Section 81.3 remains unchanged and still requires all five conditions:
+
+1. Declare and pin the selected LanceDB version in `agents/terminal/requirements.txt`.
+2. Map stable repository/workspace identity to a deterministic persistent **LanceDB** database path through an explicit resolver or factory.
+3. Ensure normal DenseIndex construction uses that LanceDB resolver.
+4. Prove workspace isolation with a test showing separate workspaces cannot share or retrieve each other's index rows.
+5. Install from the declared dependency manifest and pass the focused LanceDB tests in that environment.
+
+The SQLite workspace resolver described in Section 83.2 is for the authoritative Evidence database only. It does not satisfy condition 2 or condition 3 for LanceDB.
+
+The existing thread-isolation requirement remains distinct from workspace isolation. The formal R1.3-C gate is not weakened, reordered, or marked complete by this R1.2 synchronization.
+
+## 83.7 Current phase boundary
+
+- R1.2 semantic projection and embedding provider: previously completed at the documented provider-validation boundary.
+- Evidence retention synchronization and one-to-many SearchDocument projection: implementation present; additional tests/compatibility items deferred as listed above.
+- R1.3-A and R1.3-B: complete as recorded in Section 80.
+- R1.3-C: **IN PROGRESS**; its original completion gate remains controlling.
+- R1.3-D onward: not started.
+- Investigation State / Decision Continuity: a separate accepted architectural responsibility; it is not implemented by the Evidence-retention changes recorded here.
+
+Do not interpret the new SQLite persistence layer as completion of dense indexing, DenseIndexer, DenseSemanticRetriever, or evidence resolution.
+

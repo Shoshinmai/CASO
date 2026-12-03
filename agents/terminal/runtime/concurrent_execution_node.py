@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from langchain_core.runnables import RunnableConfig
 
-from agents.terminal.evidence.store import InMemoryEvidenceStore
+from agents.terminal.evidence.sqlite_store import get_workspace_evidence_store
 from agents.terminal.runtime.concurrent_task_executor import (
     ConcurrentTaskExecutor,
 )
@@ -22,8 +22,6 @@ from agents.terminal.task_executor.task_worker import (
     TaskWorker,
 )
 from agents.terminal.task_plan.manager import TaskPlanManager
-
-evidence_store = InMemoryEvidenceStore()
 
 async def concurrent_execution_node(
     state: TerminalState,
@@ -179,6 +177,9 @@ async def concurrent_execution_node(
             "Cannot retain evidence because "
             "LangGraph config does not contain a thread_id."
         )
+    evidence_store = get_workspace_evidence_store(
+        state.get("workspace")
+    )
 
     for task_result in coordinated_execution.task_results:
 

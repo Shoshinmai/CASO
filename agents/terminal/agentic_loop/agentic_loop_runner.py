@@ -37,6 +37,8 @@ async def run_agentic_loop(
     state: Mapping[str, Any],
     *,
     goal: str | None = None,
+    thread_id: str | None = None,
+    workspace_root: str | None = None,
     observations: Sequence[str] | None = None,
     capabilities: Sequence[Any] | None = None,
     model: str = DEFAULT_AGENTIC_LOOP_MODEL,
@@ -52,6 +54,16 @@ async def run_agentic_loop(
     policy = CriticInvocationPolicy()
     resolved_critic_model = critic_model or model
     resolved_goal = goal or _resolve_goal(state)
+    resolved_thread_id = (
+        thread_id.strip()
+        if isinstance(thread_id, str) and thread_id.strip()
+        else _resolve_thread_id(state)
+    )
+    resolved_workspace_root = (
+        workspace_root
+        if workspace_root is not None
+        else state.get("workspace")
+    )
 
     # The standalone runner owns a local working copy. Memory updates
     # affect later decisions in this run without mutating the caller's state.
@@ -203,9 +215,11 @@ async def run_agentic_loop(
                 decision,
                 capabilities=available_capabilities,
                 sequence=next_sequence,
+                thread_id=resolved_thread_id,
                 goal=resolved_goal,
                 active_memory=working_state["active_memory"],
-                workspace_root=working_state.get("workspace"),
+                # workspace_root=working_state.get("workspace"),
+                workspace_root=resolved_workspace_root,
             )
             if step.active_memory is not None:
                 working_state["active_memory"] = step.active_memory
@@ -242,3 +256,19 @@ def _resolve_goal(state: Mapping[str, Any]) -> str:
         return state_goal.strip()
 
     raise ValueError("Cannot build AgenticLoopContext without an original task goal.")
+
+def _resolve_thread_id(state: Mapping[str, Any]) -> str:
+    task = state.get("task")
+
+    if isinstance(task, Mapping):
+        value = task.get("thread_id")
+    else:
+        value = getattr(task, "thread_id", None)
+
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(
+            "Standalone agentic loop requires a thread_id either "
+            "as an argument or on state['task']."
+        )
+
+    return value.strip()

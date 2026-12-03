@@ -56,6 +56,9 @@ class ToolResultRecord(BaseModel):
     storage_status: ToolResultStorageStatus = ToolResultStorageStatus.NOT_APPLICABLE
     artifact_id: str | None = Field(default=None, min_length=1)
     storage_error: str | None = Field(default=None)
+    # Evidence retention is separate from ArtifactStore retention.
+    evidence_id: str | None = Field(default=None, min_length=1)
+    evidence_storage_error: str | None = Field(default=None)
 
     # Retain the payload in state only if storage fails, so a failed save
     # doesn't silently discard the original result.
@@ -139,7 +142,24 @@ class ToolResultRecord(BaseModel):
                 raise ValueError(
                     "storage_error requires FAILED storage status."
                 )
+        
+        if self.evidence_id and self.evidence_storage_error:
+            raise ValueError(
+                "A retained evidence_id and evidence_storage_error "
+                "cannot both be present."
+            )
 
+        if self.outcome != ToolExecutionOutcome.RETURNED:
+            if self.evidence_id is not None:
+                raise ValueError(
+                    "A non-returned capability cannot have an evidence_id."
+                )
+
+            if self.evidence_storage_error is not None:
+                raise ValueError(
+                    "A non-returned capability cannot have an "
+                    "evidence_storage_error."
+                )
         return self
 
 
@@ -164,6 +184,7 @@ class ObservationRecord(BaseModel):
     # of the original result.
     content_truncated: bool = False
     artifact_id: str | None = Field(default=None, min_length=1)
+    evidence_id: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def validate_content(self) -> Self:

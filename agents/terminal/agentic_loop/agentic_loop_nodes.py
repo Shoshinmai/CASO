@@ -48,6 +48,21 @@ def _goal(state: TerminalState) -> str:
         raise ValueError("Agentic-loop graph node requires the original task goal.")
     return goal.strip()
 
+def _thread_id(state: TerminalState) -> str:
+    task = state.get("task")
+
+    if isinstance(task, dict):
+        value = task.get("thread_id")
+    else:
+        value = getattr(task, "thread_id", None)
+
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(
+            "Agentic-loop graph node requires the task thread_id."
+        )
+
+    return value.strip()
+
 
 async def agentic_loop_decision_node(state: TerminalState) -> dict:
     """Choose exactly one action and persist the decision."""
@@ -119,6 +134,7 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
         decision,
         capabilities=TOOLS,
         sequence=next_sequence,
+        thread_id=_thread_id(state),
         goal=_goal(state),
         active_memory=state.get("active_memory"),
         workspace_root=state.get("workspace"),

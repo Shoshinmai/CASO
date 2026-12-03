@@ -1,3 +1,4 @@
+from ast import List
 from typing import Protocol
 
 from agents.terminal.evidence.models import (
@@ -24,7 +25,7 @@ class SearchDocumentBuilder(Protocol):
         *,
         thread_id: str,
         evidence: EvidenceRecord,
-    ) -> SearchDocument: ...
+    ) -> list[SearchDocument]: ...
 
 
 class EmbeddingProvider(Protocol):

@@ -20,6 +20,7 @@ from agents.terminal.agentic_loop.agentic_loop_models import (
     AgenticLoopAction,
     AgenticLoopDecision,
 )
+from agents.terminal.agentic_loop.evidence import retain_agentic_loop_evidence
 from agents.terminal.memory import artifact_store
 from agents.terminal.observer.agentic_loop_observation_models import (
     ObservationRecord,
@@ -275,6 +276,21 @@ def analyze_capability_result(
                 f"\nStorage error: {tool_result.storage_error}"
             )
 
+    if tool_result is not None:
+        if tool_result.evidence_id:
+            content += (
+                "\n\nOriginal capability result retained as workspace Evidence."
+                f"\nEvidence ID: {tool_result.evidence_id}"
+            )
+
+        elif tool_result.evidence_storage_error:
+            content += (
+                "\n\nWARNING: Original capability result could not be "
+                "retained as workspace Evidence."
+                f"\nEvidence storage error: "
+                f"{tool_result.evidence_storage_error}"
+            )
+    
     return ObservationRecord(
         sequence=fallback_sequence,
         source=source,
@@ -283,6 +299,11 @@ def analyze_capability_result(
         content=bound_observation(content),
         tool_result_sequence=tool_result_sequence,
         content_truncated=False,
+        evidence_id=(
+            tool_result.evidence_id
+            if tool_result is not None
+            else None
+        ),
         artifact_id=artifact_id,
     )
 
@@ -409,6 +430,7 @@ async def execute_selected_capability(
     *,
     capabilities: Sequence[Any] | None = None,
     sequence: int,
+    thread_id: str | None = None,
     goal: str | None = None,
     active_memory: Any | None = None,
     workspace_root: str | None = None,
@@ -539,6 +561,36 @@ async def execute_selected_capability(
                     completeness=ResultCompleteness.UNAVAILABLE,
                     error_message=f"{type(exc).__name__}: {exc}",
                 )
+                
+    # Retain the original capability result as authoritative Evidence.
+    # This is independent of ArtifactStore and Tool Analyzer processing.
+    if tool_result.outcome == ToolExecutionOutcome.RETURNED:
+        try:
+            evidence = await retain_agentic_loop_evidence(
+                thread_id=thread_id,
+                workspace_root=workspace_root,
+                tool_result=tool_result,
+                raw_result=raw_result,
+            )
+
+            if evidence is not None:
+                tool_result = tool_result.model_copy(
+                    update={
+                        "evidence_id": evidence.evidence_id,
+                    }
+                )
+
+        except Exception as evidence_exc:
+            # Evidence persistence failure must not rewrite the outcome
+            # of a capability that actually returned successfully.
+            tool_result = tool_result.model_copy(
+                update={
+                    "evidence_storage_error": (
+                        f"{type(evidence_exc).__name__}: {evidence_exc}"
+                    )[:2_000],
+                }
+            )
+            
     if tool_result.storage_status == ToolResultStorageStatus.STORED:
         content += (
             "\n\nOriginal capability result stored successfully."
@@ -564,6 +616,7 @@ async def execute_selected_capability(
         content=bound_observation(content),
         tool_result_sequence=sequence,
         content_truncated=False,
+        evidence_id=tool_result.evidence_id,
         artifact_id=(
             tool_result.artifact_id
             if tool_result.storage_status == ToolResultStorageStatus.STORED

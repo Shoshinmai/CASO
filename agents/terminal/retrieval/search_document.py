@@ -18,47 +18,85 @@ class DeterministicSearchDocumentBuilder:
     - access an index,
     - mutate EvidenceRecord.
     """
+    def __init__(
+        self,
+        *,
+        max_chunk_chars: int = 6_000,
+    ) -> None:
+        if max_chunk_chars < 128:
+            raise ValueError(
+                "max_chunk_chars must be at least 128."
+            )
 
+        self.max_chunk_chars = max_chunk_chars
+    
     def build(
         self,
         *,
         thread_id: str,
         evidence: EvidenceRecord,
-    ) -> SearchDocument:
+    ) -> list[SearchDocument]:
         if not thread_id:
             raise ValueError("thread_id cannot be empty.")
 
-        text = self._build_search_text(
-            evidence,
-        )
+        prefix, body = self._build_search_text(evidence)
 
-        if not text.strip():
+        if not body.strip():
             raise ValueError(
                 "Evidence does not contain searchable content."
             )
 
-        chunk_id = "0"
-
-        document_id = self._build_document_id(
-            thread_id=thread_id,
-            evidence_id=evidence.evidence_id,
-            chunk_id=chunk_id,
+        available_body_chars = (
+            self.max_chunk_chars - len(prefix) - 2
         )
 
-        metadata = self._build_metadata(
-            evidence,
+        if available_body_chars < 1:
+            raise ValueError(
+                "The source-tool prefix exceeds max_chunk_chars."
+            )
+
+        chunks = self._split_text(
+            body,
+            max_chars=available_body_chars,
         )
 
-        return SearchDocument(
-            document_id=document_id,
-            evidence_id=evidence.evidence_id,
-            chunk_id=chunk_id,
-            text=text,
-            thread_id=thread_id,
-            resource_refs=list(evidence.resource_refs),
-            tool_name=evidence.provenance.tool_name,
-            metadata=metadata,
-        )
+        if not chunks:
+            raise ValueError(
+                "Evidence did not produce any searchable chunks."
+            )
+
+        base_metadata = self._build_metadata(evidence)
+        documents: list[SearchDocument] = []
+
+        for index, chunk in enumerate(chunks):
+            chunk_id = str(index)
+
+            document_id = self._build_document_id(
+                thread_id=thread_id,
+                evidence_id=evidence.evidence_id,
+                chunk_id=chunk_id,
+            )
+
+            metadata = {
+                **base_metadata,
+                "chunk_index": index,
+                "chunk_count": len(chunks),
+            }
+
+            documents.append(
+                SearchDocument(
+                    document_id=document_id,
+                    evidence_id=evidence.evidence_id,
+                    chunk_id=chunk_id,
+                    text=f"{prefix}\n\n{chunk}",
+                    thread_id=thread_id,
+                    resource_refs=list(evidence.resource_refs),
+                    tool_name=evidence.provenance.tool_name,
+                    metadata=metadata,
+                )
+            )
+
+        return documents
 
     @staticmethod
     def _build_document_id(
@@ -96,7 +134,11 @@ class DeterministicSearchDocumentBuilder:
     def _build_search_text(
         self,
         evidence: EvidenceRecord,
-    ) -> str:
+    ) -> tuple[str, str]:
+        prefix = (
+            f"Source Tool:\n{evidence.provenance.tool_name}"
+        )
+
         sections: list[str] = []
 
         if evidence.resource_refs:
@@ -106,39 +148,42 @@ class DeterministicSearchDocumentBuilder:
                 )
             )
 
-        sections.append(
-            f"Source Tool:\n{evidence.provenance.tool_name}"
-        )
-
         structured = evidence.structured_data
 
         if self._is_canonical_structured_content(
             evidence.content,
             structured,
         ):
-            structured_text = (
-                self._format_structured_data(
-                    structured,
-                )
+            structured_text = self._format_structured_data(
+                structured,
             )
 
-            if structured_text:
-                sections.append(
-                    structured_text,
+            if not structured_text:
+                structured_text = json.dumps(
+                    structured,
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                    default=str,
                 )
+
+            if structured_text:
+                sections.append(structured_text)
+
         else:
             content = evidence.content.strip()
 
             if content:
                 sections.append(
-                    f"Evidence:\n{content}",
+                    f"Evidence:\n{content}"
                 )
 
-        return "\n\n".join(
+        body = "\n\n".join(
             section
             for section in sections
             if section.strip()
         )
+        return prefix, body
 
     @staticmethod
     def _is_canonical_structured_content(
@@ -379,3 +424,105 @@ class DeterministicSearchDocumentBuilder:
             sections.append(
                 "\n".join(lines),
             )
+    
+    def _split_text(
+        self,
+        text: str,
+        *,
+        max_chars: int,
+    ) -> list[str]:
+        """Split by paragraphs first, then by lines and bounded text."""
+
+        chunks: list[str] = []
+        current: list[str] = []
+
+        def flush() -> None:
+            if current:
+                chunks.append("\n\n".join(current))
+                current.clear()
+
+        for paragraph in text.split("\n\n"):
+            if not paragraph:
+                continue
+
+            if len(paragraph) > max_chars:
+                flush()
+                chunks.extend(
+                    self._split_long_paragraph(
+                        paragraph,
+                        max_chars=max_chars,
+                    )
+                )
+                continue
+
+            candidate = "\n\n".join([*current, paragraph])
+
+            if len(candidate) <= max_chars:
+                current.append(paragraph)
+            else:
+                flush()
+                current.append(paragraph)
+
+        flush()
+        return chunks
+
+    def _split_long_paragraph(
+        self,
+        paragraph: str,
+        *,
+        max_chars: int,
+    ) -> list[str]:
+        chunks: list[str] = []
+        current: list[str] = []
+
+        def flush() -> None:
+            if current:
+                chunks.append("\n".join(current))
+                current.clear()
+
+        for line in paragraph.splitlines() or [paragraph]:
+            if len(line) > max_chars:
+                flush()
+                chunks.extend(
+                    self._split_long_line(
+                        line,
+                        max_chars=max_chars,
+                    )
+                )
+                continue
+
+            candidate = "\n".join([*current, line])
+
+            if len(candidate) <= max_chars:
+                current.append(line)
+            else:
+                flush()
+                current.append(line)
+
+        flush()
+        return chunks
+
+    @staticmethod
+    def _split_long_line(
+        line: str,
+        *,
+        max_chars: int,
+    ) -> list[str]:
+        """Split oversized lines without discarding their original characters."""
+
+        chunks: list[str] = []
+        start = 0
+
+        while start < len(line):
+            end = min(start + max_chars, len(line))
+
+            if end < len(line):
+                boundary = line.rfind(" ", start + 1, end)
+
+                if boundary > start:
+                    end = boundary + 1
+
+            chunks.append(line[start:end])
+            start = end
+
+        return chunks

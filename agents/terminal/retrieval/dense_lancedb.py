@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -334,6 +335,12 @@ class LanceDBDenseIndex:
             ),
             "tool_name": document.tool_name,
             "vector": list(vector),
+                        "metadata_json": json.dumps(
+                document.metadata,
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            ),
         }
 
     # ------------------------------------------------------------------

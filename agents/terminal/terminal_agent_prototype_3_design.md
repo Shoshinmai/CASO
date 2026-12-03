@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; implementation in progress (R1.3-C)  
+> **Status:** Living design record; R1.3-C complete, R1.3-D next  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -4186,13 +4186,13 @@ The dense index remains derived state, while authoritative Evidence remains owne
 # 80. Updated R1.3 Work Order
 
 ```
-R1.3-A  DenseIndex contract correction        COMPLETE
-R1.3-B  DenseSearchHit model                 COMPLETE
-R1.3-C  Persistent local LanceDB Dense Index  IN PROGRESS
-          ├── core upsert/search + thread filter + persistence tests: implemented
-          ├── LanceDB dependency declaration: missing from agents/terminal/requirements.txt
-          └── stable repository/workspace DB-path resolution + isolation test: remaining
-R1.3-D  DenseIndexer
+R1.3-A  DenseIndex contract correction         COMPLETE
+R1.3-B  DenseSearchHit model                  COMPLETE
+R1.3-C  Persistent local LanceDB Dense Index  COMPLETE
+          ├── core upsert/search + thread filter + persistence tests: complete
+          ├── LanceDB dependency declaration: resolved by user
+          └── workspace path resolver/factory + isolation test: complete
+R1.3-D  DenseIndexer                          NEXT
 R1.3-E  DenseSemanticRetriever
 R1.3-F  Thread/scope filtering
 R1.3-G  Evidence resolution
@@ -4208,7 +4208,7 @@ The workspace-path resolver now present for the authoritative SQLite EvidenceSto
 
 # 81. R1.3-C Implementation Validation
 
-**Status: IN PROGRESS — the LanceDB adapter and focused tests exist, but the repository/workspace storage boundary is not yet fully implemented or reproducible from the declared dependencies.**
+**Status: COMPLETE — December 3, 2026, based on the implementation present on this branch and the user's confirmation that the focused tests pass and the LanceDB dependency pin is resolved.**
 
 ## 81.1 What the current implementation demonstrates
 
@@ -4221,29 +4221,35 @@ The current `LanceDBDenseIndex` implementation provides:
 - mandatory `thread_id` filtering at the dense-index query boundary;
 - bounded result count and sequential ranks.
 
-The focused `test_dense_lancedb.py` suite covers semantic ranking, result limits, thread isolation, idempotent upsert, persistence across index instances, empty-index search, and invalid inputs. The user reports that all tests pass in the local environment.
+The focused `test_dense_lancedb.py` suite covers semantic ranking, result limits, thread isolation, idempotent upsert, persistence across index instances, empty-index search, invalid inputs, deterministic workspace path resolution, and cross-workspace isolation using the same thread ID.
 
-## 81.2 Remaining blockers
+**Validation source:** The user explicitly confirmed in this conversation that all focused tests pass. This report records that confirmation; the assistant did not run the tests.
+
+## 81.2 Completion record
 
 ### A. Dependency declaration
 
-The current `agents/terminal/requirements.txt` does not declare `lancedb`. The adapter imports LanceDB directly, so a clean environment installed from the repository's declared Terminal Agent requirements is not guaranteed to be able to import or run it.
-
-Add and pin the selected LanceDB version in the Terminal Agent dependency manifest, then verify installation from that manifest. A locally installed package is not a substitute for a declared project dependency.
+**Complete — user-confirmed.** The user reports that the selected LanceDB dependency pin has been added/resolved. This was not independently re-read or verified by the assistant during this documentation update.
 
 ### B. Repository/workspace database-path resolution
 
-`LanceDBConfig` accepts a caller-provided `db_path` and documents that it is expected to be repository/workspace scoped. `LanceDBDenseIndex` itself does not derive or validate that path from a stable repository/workspace identity. No factory/path resolver is currently wired into the retrieval subsystem.
+**Complete.** `resolve_workspace_lancedb_db_path()` maps a canonical workspace identity to a deterministic LanceDB database directory under the CASO user-data directory.
 
-Consequently, the implementation can isolate two workspaces when callers deliberately pass different paths, but the code does not yet guarantee that normal callers will do so. The locked repository/workspace boundary is therefore a documented expectation, not yet an enforced construction path.
+`get_workspace_dense_index()` is the standard construction entry point. It resolves the workspace path internally and constructs `LanceDBDenseIndex` with that path, rather than requiring ordinary callers to invent a database path.
 
-The SQLite EvidenceStore has its own workspace-scoped path resolver. That resolver selects the authoritative SQLite database only; it does not initialize or resolve the LanceDB DenseIndex path and must not be counted toward this R1.3-C requirement.
+The SQLite EvidenceStore has a separate workspace-scoped path resolver. It selects the authoritative SQLite database only and is not used as the LanceDB resolver.
 
-### C. Missing workspace-isolation test
+The DenseIndexer introduced in R1.3-D must use `get_workspace_dense_index()` as its construction boundary. The factory is in place now; R1.3-D will be the first orchestration layer to consume it as part of the indexing write path.
 
-The current tests use one `tmp_path` per test and prove thread isolation inside one database. They do not prove that two repository/workspaces resolve to separate persistent database paths and cannot retrieve each other's documents.
+### C. Workspace-isolation test
 
-Add a focused test at the path-resolution/factory boundary that creates two distinct workspace identities, writes semantically identical or overlapping documents to each, and proves each workspace's index returns only its own documents. Keep the existing thread-isolation test as a separate invariant.
+**Complete.** The test creates two workspaces, constructs their indexes through the workspace factory, and writes documents using the same `thread_id` and vector. Each index returns only its own workspace's document.
+
+The user confirms that the focused LanceDB test suite passes.
+
+### D. Clean-environment reproducibility
+
+**Complete — user-confirmed.** The user reports that the dependency pin is resolved and all focused tests pass. The assistant has not independently recreated the environment or run the suite during this update.
 
 ## 81.3 Completion gate
 
@@ -4255,24 +4261,22 @@ R1.3-C must not be marked complete until all of the following are true:
 4. A workspace-isolation test proves that separate workspaces cannot share or retrieve each other's Evidence index rows.
 5. The focused LanceDB tests pass after installing dependencies from the declared manifest.
 
-Until then, the current adapter is a working lower-level implementation, but R1.3-C remains in progress. R1.3-D should not begin until this completion gate is satisfied because its write path must construct the correctly scoped index.
+All five completion conditions are now recorded as satisfied. R1.3-C is COMPLETE. R1.3-D may begin, and its DenseIndexer must construct the index through `get_workspace_dense_index()` so the workspace boundary is preserved.
 
 
 ---
 
 # 82. Resume Point — Remaining R1.3-C Work Before R1.3-D
 
-**Status: NOT STARTED — intentionally recorded as the next work item. Do not skip this checklist when resuming Prototype 3.**
+**Status: COMPLETE — the user confirmed that the dependency pin is resolved and all focused tests pass.**
 
-Complete the following in order before beginning R1.3-D (DenseIndexer):
+- [x] **Declare the dependency:** selected, pinned LanceDB version resolved by the user.
+- [x] **Implement workspace path resolution:** deterministic workspace resolver and factory are present.
+- [x] **Use the resolver in normal construction:** the standard workspace DenseIndex factory constructs the adapter using the resolved path. R1.3-D must use this factory.
+- [x] **Prove workspace isolation:** the focused test covers two workspaces with the same thread ID and confirms that results remain separate.
+- [x] **Verify clean-environment reproducibility:** user-confirmed dependency resolution and passing focused tests; not independently rerun by the assistant.
 
-- [ ] **Declare the dependency:** add the selected, pinned LanceDB version to `agents/terminal/requirements.txt`.
-- [ ] **Implement workspace path resolution:** create an explicit deterministic resolver or factory that maps a stable repository/workspace identity to that workspace's persistent LanceDB database path.
-- [ ] **Use the resolver in normal construction:** ensure the ordinary DenseIndex construction path obtains its database path through the resolver; do not rely on each caller to supply an arbitrary path correctly.
-- [ ] **Prove workspace isolation:** add a test that creates two distinct repository/workspace identities, indexes overlapping or semantically similar content in each, and verifies that searches in either workspace cannot return the other's documents.
-- [ ] **Verify clean-environment reproducibility:** install the Terminal Agent dependencies from the declared requirements and run the focused LanceDB retrieval tests in that environment.
-
-**Completion rule:** keep R1.3-C marked IN PROGRESS until every checkbox above passes. Only then mark R1.3-C COMPLETE and proceed to R1.3-D. The existing thread-isolation test remains necessary; it does not replace the separate workspace-isolation test.
+**Completion rule:** R1.3-C is COMPLETE. Proceed to R1.3-D (DenseIndexer). The existing thread-isolation test remains necessary and does not replace workspace isolation.
 
 ---
 
@@ -4369,9 +4373,89 @@ The existing thread-isolation requirement remains distinct from workspace isolat
 - R1.2 semantic projection and embedding provider: previously completed at the documented provider-validation boundary.
 - Evidence retention synchronization and one-to-many SearchDocument projection: implementation present; additional tests/compatibility items deferred as listed above.
 - R1.3-A and R1.3-B: complete as recorded in Section 80.
-- R1.3-C: **IN PROGRESS**; its original completion gate remains controlling.
-- R1.3-D onward: not started.
+- R1.3-C: **COMPLETE**; all five gate conditions are satisfied according to the implementation record and user confirmation.
+- R1.3-D: **NEXT** — DenseIndexer write path.
+- R1.3-E onward: not started.
 - Investigation State / Decision Continuity: a separate accepted architectural responsibility; it is not implemented by the Evidence-retention changes recorded here.
 
 Do not interpret the new SQLite persistence layer as completion of dense indexing, DenseIndexer, DenseSemanticRetriever, or evidence resolution.
+
+---
+
+# 84. R1.3-C Completion and R1.3-D Next Step
+
+**R1.3-C status:** COMPLETE  
+**Next phase:** R1.3-D — DenseIndexer
+
+R1.3-C established the persistent LanceDB DenseIndex boundary:
+
+- local persistent LanceDB database and table operations;
+- document/vector upsert and cosine similarity search;
+- mandatory thread filtering inside each workspace index;
+- a deterministic workspace-to-database-path resolver;
+- a standard workspace-scoped factory, `get_workspace_dense_index()`;
+- workspace-isolation coverage, including two workspaces using the same `thread_id`;
+- dependency pin and focused test completion as confirmed by the user.
+
+The SQLite EvidenceStore and LanceDB remain separate physical stores. SQLite owns authoritative EvidenceRecords; LanceDB owns derived SearchDocument/vector rows.
+
+## 84.1 R1.3-D — DenseIndexer responsibility
+
+R1.3-D implements the deterministic write orchestration that converts retained Evidence into searchable dense-index documents.
+
+Target flow:
+
+```
+EvidenceRecord
+      |
+      v
+SearchDocumentBuilder.build()
+      |
+      v
+list[SearchDocument]
+      |
+      v
+EmbeddingProvider.embed_documents()
+      |
+      v
+list[vector]
+      |
+      v
+get_workspace_dense_index(workspace_root)
+      |
+      v
+DenseIndex.upsert(documents, vectors)
+```
+
+The DenseIndexer is responsible for:
+
+1. Accepting authoritative EvidenceRecords and the workspace/thread scope required to project them.
+2. Calling SearchDocumentBuilder and supporting its one-to-many result.
+3. Sending the complete list of SearchDocument texts through the batch document-embedding API.
+4. Verifying document/vector count alignment before writing.
+5. Constructing the DenseIndex through `get_workspace_dense_index()`, never by inventing or accepting an arbitrary production database path.
+6. Upserting the documents and their corresponding vectors.
+7. Reporting indexing failures without deleting or mutating authoritative Evidence.
+
+## 84.2 R1.3-D boundaries and non-goals
+
+R1.3-D is the **write path only**.
+
+It does not:
+
+- embed user queries;
+- perform similarity search;
+- resolve DenseSearchHit objects back to EvidenceRecords;
+- construct RetrievedEvidence;
+- perform lexical retrieval, fusion, or reranking;
+- decide when the agent should retrieve evidence;
+- modify the active agentic-loop/runtime graph.
+
+Those responsibilities belong to later retrieval phases.
+
+## 84.3 R1.3-D exit condition
+
+Given one or more retained EvidenceRecords, the DenseIndexer deterministically creates their SearchDocuments, embeds every resulting document, and writes the document/vector pairs to the correct workspace-scoped LanceDB index through the standard factory.
+
+The operation must preserve EvidenceStore as the source of truth: a dense-index failure must not delete or mutate the original EvidenceRecord.
 

@@ -24,6 +24,8 @@ from agents.terminal.retrieval.dense_lancedb import (
     DenseIndexError,
     LanceDBConfig,
     LanceDBDenseIndex,
+    get_workspace_dense_index,
+    resolve_workspace_lancedb_db_path,
 )
 
 __all__ = [
@@ -44,4 +46,6 @@ __all__ = [
     "DenseIndexError",
     "LanceDBConfig",
     "LanceDBDenseIndex",
+    "get_workspace_dense_index",
+    "resolve_workspace_lancedb_db_path",
 ]

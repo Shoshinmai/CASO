@@ -1,17 +1,20 @@
 import asyncio
+import hashlib
 import json
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import lancedb
+from platformdirs import user_data_dir
 
 from agents.terminal.retrieval.models import DenseSearchHit, SearchDocument
 
 
 class DenseIndexError(RuntimeError):
-    """Raised when the dense-index boundary cannot be satisfied."""
+    """Raised when the dense-index boundary cannot be satisfied.""" 
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,59 @@ class LanceDBConfig:
 
     vector_dimension: int = 1024
 
+def resolve_workspace_lancedb_db_path(
+    workspace_root: str | Path | None,
+) -> Path:
+    """
+    Resolve a deterministic LanceDB database directory for a workspace.
+
+    The workspace root is canonicalized before hashing so different
+    references to the same resolved directory share the same database.
+
+    The LanceDB database is stored separately from the authoritative
+    SQLite Evidence database.
+    """
+    if workspace_root is None or not str(workspace_root).strip():
+        raise ValueError(
+            "A workspace root is required for LanceDB storage."
+        )
+
+    raw_workspace = str(workspace_root).strip()
+
+    if raw_workspace == "workspace:unavailable":
+        raise ValueError(
+            "Cannot create a LanceDB index without an available workspace."
+        )
+
+    try:
+        workspace = Path(raw_workspace).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(
+            f"Cannot resolve workspace root: {workspace_root!r}"
+        ) from exc
+
+    if not workspace.is_dir():
+        raise ValueError(
+            f"Workspace is not a directory: {workspace}"
+        )
+
+    identity = os.path.normcase(str(workspace))
+
+    workspace_key = hashlib.sha256(
+        identity.encode("utf-8")
+    ).hexdigest()
+
+    data_root = Path(
+        user_data_dir("CASO", "Shoshinmai")
+    )
+
+    return (
+        data_root
+        / "terminal-agent"
+        / "workspaces"
+        / workspace_key
+        / "lancedb"
+    )
 
 class LanceDBDenseIndex:
     """
@@ -482,3 +538,27 @@ class LanceDBDenseIndex:
             )
             + "'"
         )
+        
+def get_workspace_dense_index(
+    workspace_root: str | Path | None,
+    *,
+    table_name: str = "terminal_agent_evidence",
+    vector_dimension: int = 1024,
+) -> LanceDBDenseIndex:
+    """
+    Construct the standard workspace-scoped LanceDB DenseIndex.
+
+    Application code should use this factory instead of supplying
+    arbitrary database paths directly.
+    """
+    db_path = resolve_workspace_lancedb_db_path(
+        workspace_root
+    )
+
+    config = LanceDBConfig(
+        db_path=db_path,
+        table_name=table_name,
+        vector_dimension=vector_dimension,
+    )
+
+    return LanceDBDenseIndex(config)

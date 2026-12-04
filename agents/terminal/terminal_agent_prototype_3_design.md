@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; R1.3-C complete, R1.3-D next  
+> **Status:** Living design record; R1.3-C and R1.3-D complete, R1.3-E next  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -4192,7 +4192,7 @@ R1.3-C  Persistent local LanceDB Dense Index  COMPLETE
           ├── core upsert/search + thread filter + persistence tests: complete
           ├── LanceDB dependency declaration: resolved by user
           └── workspace path resolver/factory + isolation test: complete
-R1.3-D  DenseIndexer                          NEXT
+R1.3-D  DenseIndexer                          COMPLETE
 R1.3-E  DenseSemanticRetriever
 R1.3-F  Thread/scope filtering
 R1.3-G  Evidence resolution
@@ -4374,8 +4374,9 @@ The existing thread-isolation requirement remains distinct from workspace isolat
 - Evidence retention synchronization and one-to-many SearchDocument projection: implementation present; additional tests/compatibility items deferred as listed above.
 - R1.3-A and R1.3-B: complete as recorded in Section 80.
 - R1.3-C: **COMPLETE**; all five gate conditions are satisfied according to the implementation record and user confirmation.
-- R1.3-D: **NEXT** — DenseIndexer write path.
-- R1.3-E onward: not started.
+- R1.3-D: **COMPLETE** — DenseIndexer write path; implementation and focused orchestration tests are present as recorded in Section 84.
+- R1.3-E: **NEXT** — DenseSemanticRetriever.
+- R1.3-F onward: not started.
 - Investigation State / Decision Continuity: a separate accepted architectural responsibility; it is not implemented by the Evidence-retention changes recorded here.
 
 Do not interpret the new SQLite persistence layer as completion of dense indexing, DenseIndexer, DenseSemanticRetriever, or evidence resolution.
@@ -4385,7 +4386,8 @@ Do not interpret the new SQLite persistence layer as completion of dense indexin
 # 84. R1.3-C Completion and R1.3-D Next Step
 
 **R1.3-C status:** COMPLETE  
-**Next phase:** R1.3-D — DenseIndexer
+**R1.3-D status:** COMPLETE  
+**Next phase:** R1.3-E — DenseSemanticRetriever
 
 R1.3-C established the persistent LanceDB DenseIndex boundary:
 
@@ -4458,4 +4460,72 @@ Those responsibilities belong to later retrieval phases.
 Given one or more retained EvidenceRecords, the DenseIndexer deterministically creates their SearchDocuments, embeds every resulting document, and writes the document/vector pairs to the correct workspace-scoped LanceDB index through the standard factory.
 
 The operation must preserve EvidenceStore as the source of truth: a dense-index failure must not delete or mutate the original EvidenceRecord.
+
+
+
+## 84.4 R1.3-D implementation and validation record
+
+**Status: COMPLETE — December 4, 2026.**
+
+The branch now contains the DenseIndexer orchestration implementation:
+
+- `agents/terminal/retrieval/dense_indexer.py`
+- `agents/terminal/retrieval/test_dense_indexer.py`
+- Public exports from `agents/terminal/retrieval/__init__.py`
+
+### A. Implemented behavior
+
+`DenseIndexer.index_evidence()` accepts a list of authoritative `EvidenceRecord` objects plus the task `thread_id` and `workspace_root`.
+
+For non-empty input, it:
+
+1. validates the supplied scope and EvidenceRecord input types;
+2. calls `SearchDocumentBuilder.build()` for each EvidenceRecord and collects the one-to-many SearchDocument results;
+3. verifies each projected document's Evidence identity and thread scope and rejects duplicate document IDs;
+4. sends all projected document texts to `EmbeddingProvider.embed_documents()` in one batch;
+5. validates vector count, dimension, numeric values, and finiteness before writing;
+6. obtains the workspace index through the default `get_workspace_dense_index(workspace_root, vector_dimension=...)` factory path;
+7. upserts the aligned document/vector batch;
+8. returns a `DenseIndexingResult` containing Evidence and document counts.
+
+Empty input returns zero counts without embedding or constructing a dense index.
+
+The indexer receives EvidenceRecords from its caller. It does not query or mutate SQLite EvidenceStore. A dense-index failure is propagated to the caller; the indexer does not delete or rewrite authoritative Evidence.
+
+### B. Test coverage
+
+`test_dense_indexer.py` covers:
+
+- one-to-many chunk projection and a single batch embedding call;
+- indexing multiple EvidenceRecords;
+- empty input without embedding or index construction;
+- embedding/document count mismatch preventing upsert;
+- vector-dimension mismatch preventing upsert;
+- invalid thread scope being rejected before embedding;
+- preservation of the original EvidenceRecord when the index upsert fails.
+
+**Test result:** The user confirmed that all tests pass after applying the R1.3-D patches. This is user-reported validation; the assistant inspected the committed source and test files but did not independently execute the test suite.
+
+### C. Implementation review and remaining test-hardening
+
+Source inspection confirms that the production default factory is `get_workspace_dense_index` and receives the supplied workspace root and configured vector dimension. The tests currently inject a fake factory, so they verify the factory call contract but do not exercise the real workspace factory from within the DenseIndexer test itself.
+
+Additional hardening that is useful but not an R1.3-D exit blocker:
+
+1. Add a test that exercises the default `get_workspace_dense_index()` path with the workspace resolver isolated/mocked.
+2. Add direct tests for duplicate projected document IDs, projected Evidence/thread mismatches, and non-finite or non-numeric vector values.
+3. Consider whether a future indexing coordinator should retry failed derived-index writes. No retry/reconciliation mechanism is introduced here; SQLite remains authoritative.
+
+### D. Boundary confirmation
+
+R1.3-D does not:
+
+- connect DenseIndexer to the active agentic-loop/runtime graph;
+- query EvidenceStore;
+- embed user queries or perform similarity search;
+- resolve DenseSearchHit objects to EvidenceRecords;
+- construct RetrievedEvidence;
+- perform lexical retrieval, fusion, or reranking.
+
+Those remain outside this phase. R1.3-E (DenseSemanticRetriever) is the next implementation phase.
 

@@ -4529,3 +4529,39 @@ R1.3-D does not:
 
 Those remain outside this phase. R1.3-E (DenseSemanticRetriever) is the next implementation phase.
 
+## 84.5 R1.3-E contract amendment — DenseSearchHit identity
+
+**Status: DECISION ACCEPTED; implementation pending.**
+
+The current `DenseSearchHit` contract exposes `document_id`, `score`, and `rank`. However, the public `EvidenceStore.get()` contract resolves authoritative records by `thread_id` and `evidence_id`. The LanceDB rows already retain both identifiers, but the current dense search implementation only copies `document_id` into the returned hit. This leaves the DenseSemanticRetriever without the evidence identity needed to resolve a hit through EvidenceStore.
+
+### A. Contract amendment
+
+Add `evidence_id` to `DenseSearchHit`:
+
+- `document_id`: identity of the indexed SearchDocument/chunk;
+- `evidence_id`: identity of the authoritative EvidenceRecord represented by that document;
+- `score`: dense similarity score;
+- `rank`: dense result rank.
+
+LanceDB's dense search implementation must copy both identifiers from each returned row into DenseSearchHit. The DenseIndex remains an index-level abstraction: it returns identifiers and ranking metadata, never EvidenceRecord objects.
+
+### B. Resolution boundary
+
+DenseSemanticRetriever uses `thread_id` and `hit.evidence_id` to call `EvidenceStore.get()`. EvidenceStore remains the sole authority for the returned EvidenceRecord. The retriever must verify that a returned record matches the requested evidence identity and must surface a missing record as an explicit index-consistency error; it must not fabricate or silently omit unresolved hits.
+
+### C. R1.3-E behavior boundaries
+
+- Preserve the order, score, and rank returned by DenseIndex.
+- Keep SearchDocument/chunk-level results; do not deduplicate multiple hits belonging to one EvidenceRecord. Chunk deduplication remains deferred to R3 as specified in Section 71.10.
+- Do not introduce a relevance threshold.
+- Use the same workspace-scoped LanceDB factory as DenseIndexer, with the EvidenceStore injected for the corresponding workspace.
+- Do not silently ignore non-empty `resource_refs` or `tool_name` constraints from EvidenceRetrievalQuery. Their deterministic filtering behavior must be explicitly handled in the retrieval implementation plan; they are not currently accepted by DenseIndex.search(). Thread isolation remains enforced by DenseIndex.
+- Do not add lexical retrieval, fusion, reranking, retrieval-trigger policy, or runtime graph integration.
+
+### D. Required contract/test updates
+
+Update the DenseSearchHit construction in LanceDB and all affected fixtures/tests to include `evidence_id`. Add DenseSemanticRetriever tests for query embedding, empty search results, authoritative Evidence resolution, ranking/score preservation, and explicit failure when a hit cannot be resolved. The broader orphan-index consistency matrix remains part of R1.3-G.
+
+This amendment resolves the identifier gap without weakening the EvidenceStore/DenseIndex ownership boundary.
+

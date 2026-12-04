@@ -66,6 +66,8 @@ class DenseIndex(Protocol):
         thread_id: str,
         query_vector: list[float],
         limit: int,
+        resource_refs: list[str] | None = None,
+        tool_name: str | None = None,
     ) -> list[DenseSearchHit]: ...
 
 

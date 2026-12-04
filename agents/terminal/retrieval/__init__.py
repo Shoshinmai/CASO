@@ -32,6 +32,11 @@ from agents.terminal.retrieval.dense_indexer import (
     DenseIndexerError,
     DenseIndexingResult,
 )
+from agents.terminal.retrieval.dense_semantic_retriever import (
+    DenseSemanticRetriever,
+    DenseSemanticRetrieverError,
+    EvidenceIndexConsistencyError,
+)
 
 __all__ = [
     "DenseIndex",
@@ -56,4 +61,7 @@ __all__ = [
     "DenseIndexer",
     "DenseIndexerError",
     "DenseIndexingResult",
+    "DenseSemanticRetriever",
+    "DenseSemanticRetrieverError",
+    "EvidenceIndexConsistencyError",
 ]

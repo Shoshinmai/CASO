@@ -153,11 +153,15 @@ class LanceDBDenseIndex:
         thread_id: str,
         query_vector: list[float],
         limit: int,
+        resource_refs: list[str] | None = None,
+        tool_name: str | None = None,
     ) -> list[DenseSearchHit]:
         self._validate_search_inputs(
             thread_id=thread_id,
             query_vector=query_vector,
             limit=limit,
+            resource_refs=resource_refs,
+            tool_name=tool_name,
         )
 
         return await asyncio.to_thread(
@@ -165,6 +169,8 @@ class LanceDBDenseIndex:
             thread_id,
             query_vector,
             limit,
+            resource_refs or [],
+            tool_name,
         )
 
     # ------------------------------------------------------------------
@@ -213,17 +219,33 @@ class LanceDBDenseIndex:
         thread_id: str,
         query_vector: list[float],
         limit: int,
+        resource_refs: list[str],
+        tool_name: str | None,
     ) -> list[DenseSearchHit]:
         table = self._get_table()
 
         if table is None:
             return []
 
-        thread_literal = (
-            self._sql_string_literal(
-                thread_id,
+        filters = [
+            f"thread_id = {self._sql_string_literal(thread_id)}"
+        ]
+
+        if resource_refs:
+            resource_literals = ", ".join(
+                self._sql_string_literal(ref)
+                for ref in resource_refs
             )
-        )
+            filters.append(
+                f"array_has_all(resource_refs, [{resource_literals}])"
+            )
+
+        if tool_name is not None:
+            filters.append(
+                f"tool_name = {self._sql_string_literal(tool_name)}"
+            )
+
+        filter_expression = " AND ".join(filters)
 
         try:
             rows = (
@@ -233,7 +255,7 @@ class LanceDBDenseIndex:
                 )
                 .metric("cosine")
                 .where(
-                    f"thread_id = {thread_literal}",
+                    filter_expression,
                     prefilter=True,
                 )
                 .limit(limit)
@@ -248,53 +270,38 @@ class LanceDBDenseIndex:
 
         hits: list[DenseSearchHit] = []
 
-        for rank, row in enumerate(
-            rows,
-            start=1,
-        ):
-            document_id = row.get(
-                "document_id",
-            )
+        for rank, row in enumerate(rows, start=1):
+            document_id = row.get("document_id")
+            evidence_id = row.get("evidence_id")
+            distance = row.get("_distance")
 
-            distance = row.get(
-                "_distance",
-            )
-
-            if not isinstance(
-                document_id,
-                str,
-            ):
+            if not isinstance(document_id, str):
                 raise DenseIndexError(
                     "LanceDB returned a search result "
-                    "without a valid document_id.",
+                    "without a valid document_id."
                 )
 
-            if not isinstance(
-                distance,
-                (int, float),
-            ) or not math.isfinite(
-                float(distance),
+            if not isinstance(evidence_id, str):
+                raise DenseIndexError(
+                    "LanceDB returned a search result "
+                    "without a valid evidence_id."
+                )
+
+            if (
+                not isinstance(distance, (int, float))
+                or not math.isfinite(float(distance))
             ):
                 raise DenseIndexError(
-                    "LanceDB returned an invalid "
-                    "vector distance.",
+                    "LanceDB returned an invalid vector distance."
                 )
-
-            # LanceDB reports cosine distance:
-            #
-            #     distance = 1 - cosine_similarity
-            #
-            # DenseSearchHit exposes a higher-is-better score.
-            score = 1.0 - float(
-                distance,
-            )
 
             hits.append(
                 DenseSearchHit(
                     document_id=document_id,
-                    score=score,
+                    evidence_id=evidence_id,
+                    score=1.0 - float(distance),
                     rank=rank,
-                ),
+                )
             )
 
         return hits
@@ -442,11 +449,11 @@ class LanceDBDenseIndex:
         thread_id: str,
         query_vector: list[float],
         limit: int,
+        resource_refs: list[str] | None,
+        tool_name: str | None,
     ) -> None:
-        if not thread_id.strip():
-            raise ValueError(
-                "thread_id cannot be empty.",
-            )
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            raise ValueError("thread_id cannot be empty.")
 
         self._validate_vector(
             query_vector,
@@ -454,9 +461,21 @@ class LanceDBDenseIndex:
         )
 
         if limit < 1:
-            raise ValueError(
-                "limit must be at least 1.",
-            )
+            raise ValueError("limit must be at least 1.")
+
+        if resource_refs is not None:
+            if not isinstance(resource_refs, list):
+                raise TypeError("resource_refs must be a list.")
+
+            for index, ref in enumerate(resource_refs):
+                if not isinstance(ref, str) or not ref.strip():
+                    raise ValueError(
+                        f"resource_refs[{index}] cannot be empty."
+                    )
+
+        if tool_name is not None:
+            if not isinstance(tool_name, str) or not tool_name.strip():
+                raise ValueError("tool_name cannot be empty.")
 
     def _validate_vector(
         self,

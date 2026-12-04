@@ -20,7 +20,6 @@ from agents.terminal.retrieval.dense_lancedb import (
 from agents.terminal.retrieval.dense_semantic_retriever import (
     DenseSemanticRetriever,
 )
-from agents.terminal.retrieval.models import SearchDocument
 from agents.terminal.retrieval.search_document import (
     DeterministicSearchDocumentBuilder,
 )

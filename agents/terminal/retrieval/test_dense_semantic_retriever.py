@@ -329,3 +329,83 @@ async def test_invalid_thread_scope_is_rejected_before_embedding():
     assert index.search_kwargs is None
     assert store.get_calls == []
     assert factory_calls == []
+
+@pytest.mark.asyncio
+async def test_mismatched_authoritative_evidence_id_raises():
+    mismatched_evidence = make_evidence(
+        evidence_id="different-evidence",
+    )
+
+    retriever, _, _, _, _ = make_retriever(
+        hits=[make_hit(evidence_id="evidence-1")],
+        records={"evidence-1": mismatched_evidence},
+    )
+
+    with pytest.raises(
+        EvidenceIndexConsistencyError,
+        match="does not match the dense-index hit",
+    ):
+        await retriever.retrieve(
+            thread_id="thread-1",
+            query=EvidenceRetrievalQuery(query="find evidence"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_evidence_store_failure_is_not_treated_as_missing_evidence():
+    retriever, _, _, store, _ = make_retriever(
+        hits=[make_hit()],
+    )
+
+    async def fail_get(_thread_id, _evidence_id):
+        raise OSError("Evidence database unavailable")
+
+    store.get = fail_get
+
+    with pytest.raises(
+        OSError,
+        match="Evidence database unavailable",
+    ):
+        await retriever.retrieve(
+            thread_id="thread-1",
+            query=EvidenceRetrievalQuery(query="find evidence"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_orphaned_hit_fails_entire_retrieval_instead_of_returning_partial_results():
+    valid_evidence = make_evidence(
+        evidence_id="evidence-1",
+    )
+
+    retriever, _, _, store, _ = make_retriever(
+        hits=[
+            make_hit(
+                evidence_id="evidence-1",
+                document_id="document-1",
+                rank=1,
+            ),
+            make_hit(
+                evidence_id="orphaned-evidence",
+                document_id="document-2",
+                rank=2,
+            ),
+        ],
+        records={
+            "evidence-1": valid_evidence,
+        },
+    )
+
+    with pytest.raises(
+        EvidenceIndexConsistencyError,
+        match="no authoritative EvidenceRecord exists",
+    ):
+        await retriever.retrieve(
+            thread_id="thread-1",
+            query=EvidenceRetrievalQuery(query="find evidence"),
+        )
+
+    assert store.get_calls == [
+        ("thread-1", "evidence-1"),
+        ("thread-1", "orphaned-evidence"),
+    ]

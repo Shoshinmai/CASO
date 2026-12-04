@@ -12,6 +12,31 @@
 
 This document is the living design record for **Terminal Agent Prototype 3**.
 
+### Current project status — December 4, 2026
+
+This summary is the current source of truth for phase status. Earlier implementation logs and status snapshots are retained as historical records of what was known at the time; where an older snapshot conflicts with this summary or the later completion records, the later record takes precedence.
+
+| Area | Current status | Notes |
+|---|---|---|
+| Terminal Agent Prototype 2 runtime | **Complete baseline** | Runtime/execution architecture is retained; do not redesign it to solve output representation. |
+| Evidence + provenance foundation | **Complete** | Evidence is distinct from active memory and retained independently. |
+| Workspace-scoped authoritative EvidenceStore | **Implemented** | SQLite owns authoritative EvidenceRecords; thread isolation is within workspace scope. |
+| R1.1 contracts/search representation | **Complete** | Backend-independent retrieval contracts established. |
+| R1.2 semantic projection + embedding | **Complete** | Deterministic SearchDocument projection and Qwen3 embedding provider validated, including the real-provider smoke boundary recorded in Section 69. |
+| R1.3-A through R1.3-H dense retrieval | **Complete** | Persistent workspace-scoped LanceDB, DenseIndexer, DenseSemanticRetriever, filtering, consistency checks, and pipeline tests are recorded in Sections 80–84. |
+| Active runtime Evidence retention | **Connected** | Successful capability results are retained to SQLite through the shared agentic-loop execution operation. |
+| Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
+| R1.4 lexical/BM25 retrieval | **Next implementation phase** | Not implemented yet. |
+| R1.5 RRF fusion | **Planned** | Depends on dense and lexical candidate generators. |
+| R1.6 retrieval evaluation | **Planned** | Establish a reproducible quality baseline before reranking. |
+| R1.7 retrieval integration boundary | **Planned** | Expose validated retrieval through the agent-facing contract; this is not the final trigger policy or Context Builder. |
+| Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
+| Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
+
+**Immediate next step:** begin **R1.4 — Lexical / BM25 Retrieval**, following the dependency sequence in Sections 56–57. Keep the active runtime graph unchanged during R1.4. The later R1.7 phase is the planned narrow integration boundary.
+
+**Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
+
 Its purpose is to preserve:
 
 - why Prototype 3 exists,
@@ -3682,7 +3707,7 @@ R1.2 is therefore considered complete.
 
 # 70. R1.3 — Dense Semantic Retrieval
 
-**Status:** IN PROGRESS (R1.3-C is the active gate)
+**Status: COMPLETE — R1.3-A through R1.3-H.** The detailed implementation and validation record is in Sections 80–84.
 
 R1.3 starts from the validated embedding boundary and introduces the first actual dense retrieval implementation.
 
@@ -3739,8 +3764,8 @@ Only after that boundary is measured should lexical retrieval and hybrid fusion 
 ```
 R1.1 Contracts & Representation       COMPLETE
 R1.2 Projection + Embedding           COMPLETE
-R1.3 Dense Semantic Retrieval         IN PROGRESS
-R1.4 Lexical / BM25                   PLANNED
+R1.3 Dense Semantic Retrieval         COMPLETE
+R1.4 Lexical / BM25                   NEXT
 R1.5 RRF Fusion                       PLANNED
 R1.6 Evaluation                       PLANNED
 R1.7 Integration                      PLANNED
@@ -3759,7 +3784,7 @@ This remains replaceable behind `EmbeddingProvider`.
 
 # 71. R1.3 — Dense Semantic Retrieval Design
 
-**Status:** Design locked; implementation starts with R1.3-A/B.
+**Status: IMPLEMENTED — R1.3-A through R1.3-H complete.** This section records the design contract; implementation and validation are recorded in Sections 80–84.
 
 R1.3 introduces the first actual semantic retrieval capability using the validated R1.2 embedding boundary.
 
@@ -3777,11 +3802,14 @@ The DenseIndex must return index-level search hits, not RetrievedEvidence. Retri
 
 ## 71.3 DenseSearchHit
 
-R1.3 introduces an index-level result containing:
+R1.3's implemented index-level result contains:
 
-- document_id
-- score
-- rank
+- `document_id` — indexed SearchDocument/chunk identity;
+- `evidence_id` — authoritative EvidenceRecord identity;
+- `score`;
+- `rank`.
+
+The `evidence_id` addition is the later contract amendment documented in Section 84.5.
 
 The DenseIndex knows only searchable document identity and ranking information. It does not own authoritative EvidenceRecord instances.
 
@@ -3861,49 +3889,49 @@ DenseIndex hit + EvidenceStore missing means an orphaned search result and must 
 
 ## R1.3-A — DenseIndex Contract Correction
 
-Change the contract from DenseIndex returning RetrievedEvidence to DenseIndex returning DenseSearchHit.
+**Status: COMPLETE.** Change the contract from DenseIndex returning RetrievedEvidence to DenseIndex returning DenseSearchHit.
 
 Exit condition: DenseIndex depends only on search-document/index abstractions and has no EvidenceStore dependency.
 
 ## R1.3-B — DenseSearchHit Model
 
-Add document_id, score, and rank with rank validation.
+**Status: COMPLETE.** Add document identity, score, and rank with rank validation; the later R1.3-E amendment adds `evidence_id` for authoritative resolution.
 
 Exit condition: the model is usable by DenseIndex without importing EvidenceStore.
 
 ## R1.3-C — LanceDB Dense Index
 
-Implement local persistent LanceDB initialization, table creation, vector upsert, metadata construction, thread filtering, and cosine similarity search.
+**Status: COMPLETE.** Implement local persistent LanceDB initialization, table creation, vector upsert, metadata construction, thread filtering, and cosine similarity search.
 
 Exit condition: SearchDocuments can be written and semantically searched within a thread, the LanceDB dependency is declared for reproducible environment setup, and the database path is resolved from a stable repository/workspace identity so unrelated workspaces cannot share an Evidence index.
 
 ## R1.3-D — DenseIndexer Write Path
 
-Implement the orchestration from EvidenceRecord to SearchDocument to embedding to DenseIndex.upsert().
+**Status: COMPLETE.** Implement the orchestration from EvidenceRecord to SearchDocument to embedding to DenseIndex.upsert().
 
 Exit condition: retained Evidence can be indexed through one deterministic write path.
 
 ## R1.3-E — DenseSemanticRetriever
 
-Implement query embedding, DenseIndex search, hit resolution, EvidenceStore lookup, and RetrievedEvidence construction.
+**Status: COMPLETE.** Implement query embedding, DenseIndex search, hit resolution, EvidenceStore lookup, and RetrievedEvidence construction.
 
 Exit condition: the public EvidenceRetriever contract returns ranked authoritative Evidence from dense hits.
 
 ## R1.3-F — Thread/Scope Filtering
 
-Prove that semantic search cannot cross thread boundaries.
+**Status: COMPLETE.** Prove that semantic search cannot cross thread boundaries.
 
 Exit condition: cross-thread leakage is absent through the normal DenseIndex path.
 
 ## R1.3-G — Evidence Resolution & Consistency
 
-Validate successful hit resolution and explicit handling of orphaned index results.
+**Status: COMPLETE.** Validate successful hit resolution and explicit handling of orphaned index results.
 
 Exit condition: the source-of-truth boundary is preserved under normal and failure conditions.
 
 ## R1.3-H — Dense Retrieval Tests
 
-Cover upsert/search, semantic relevance, ranking, limit, thread isolation, evidence resolution, orphan detection, and index-failure preservation of Evidence.
+**Status: COMPLETE — user-reported test validation.** Cover upsert/search, semantic relevance, ranking, limit, thread isolation, evidence resolution, orphan detection, and index-failure preservation of Evidence.
 
 Exit condition: R1.3 dense retrieval behavior is reproducible and measurable.
 
@@ -3933,11 +3961,11 @@ R1.3 does not include BM25, RRF, reranking, MMR, context compression, query rewr
 
 ---
 
-# 75. Immediate R1.3 Work Order
+# 75. R1.3 Work Order — Completed
 
 R1.3-A → R1.3-B → R1.3-C → R1.3-D → R1.3-E → R1.3-F → R1.3-G → R1.3-H
 
-The first coding patch contains only R1.3-A and R1.3-B.
+**All eight subphases are complete.** Their implementation boundaries and validation records are in Sections 80–84. The next retrieval phase is R1.4 — Lexical / BM25 Retrieval.
 
 ---
 
@@ -4193,10 +4221,12 @@ R1.3-C  Persistent local LanceDB Dense Index  COMPLETE
           ├── LanceDB dependency declaration: resolved by user
           └── workspace path resolver/factory + isolation test: complete
 R1.3-D  DenseIndexer                          COMPLETE
-R1.3-E  DenseSemanticRetriever
-R1.3-F  Thread/scope filtering
-R1.3-G  Evidence resolution
-R1.3-H  Dense retrieval tests
+R1.3-E  DenseSemanticRetriever                COMPLETE
+R1.3-F  Thread/scope filtering               COMPLETE
+R1.3-G  Evidence resolution                  COMPLETE
+R1.3-H  Dense retrieval tests                COMPLETE (user-reported)
+
+**R1.3 is complete. R1.4 — Lexical / BM25 Retrieval is next.**
 ```
 
 R1.3-C implementation must preserve the repository/workspace boundary and must not introduce a PC-global Evidence database.
@@ -4381,7 +4411,7 @@ The existing thread-isolation requirement remains distinct from workspace isolat
 - R1.3-H: **COMPLETE by user-reported test result** — dense retrieval pipeline integration and failure-preservation validation. The test source used for this final validation was not present in the branch tree when this report was updated; see Section 84.9.
 - Investigation State / Decision Continuity: a separate accepted architectural responsibility; it is not implemented by the Evidence-retention changes recorded here.
 
-Do not interpret the new SQLite persistence layer as completion of dense indexing, DenseIndexer, DenseSemanticRetriever, or evidence resolution.
+The SQLite persistence layer alone did not constitute dense indexing, DenseIndexer, DenseSemanticRetriever, or evidence resolution. Those later capabilities are now implemented and recorded in Section 84; SQLite remains the authoritative Evidence store.
 
 ---
 
@@ -4532,7 +4562,7 @@ R1.3-D does not:
 - construct RetrievedEvidence;
 - perform lexical retrieval, fusion, or reranking.
 
-Those remain outside this phase. R1.3-E is recorded as complete in Section 84.6; R1.3-F is the next verification phase.
+Those remain outside R1.3. R1.3-E through R1.3-H are complete as recorded in Sections 84.6–84.9; R1.4 is the next retrieval phase.
 
 ## 84.5 R1.3-E contract amendment — DenseSearchHit identity and deterministic filters
 
@@ -4566,7 +4596,7 @@ DenseSemanticRetriever uses `thread_id` and `hit.evidence_id` to call `EvidenceS
 
 ### D. Implementation updates
 
-The DenseSearchHit construction in LanceDB and affected fixtures now include `evidence_id`. DenseSemanticRetriever tests cover query embedding, empty search results, authoritative Evidence resolution, ranking/score preservation, filter forwarding, and explicit failures for missing or filter-inconsistent authoritative Evidence. The broader orphan-index consistency matrix remains part of R1.3-G.
+The DenseSearchHit construction in LanceDB and affected fixtures now include `evidence_id`. DenseSemanticRetriever tests cover query embedding, empty search results, authoritative Evidence resolution, ranking/score preservation, filter forwarding, and explicit failures for missing or filter-inconsistent authoritative Evidence. The broader orphan-index consistency matrix was completed in R1.3-G; see Section 84.8.
 
 This amendment resolves the identifier and filter-contract gaps without weakening the EvidenceStore/DenseIndex ownership boundary.
 
@@ -4680,7 +4710,7 @@ The new focused tests cover:
 
 **Test result:** The user reports that all tests pass after applying the R1.3-E patches. This is user-reported validation. The assistant inspected the branch implementation and test files but did not independently execute the repository test suite.
 
-**Test-hardening caveat:** `test_dense_lancedb_search.py` uses a fake LanceDB query chain to assert the generated filter expression and that `prefilter=True` is requested. The existing `test_dense_lancedb.py` exercises real LanceDB search behavior for core search, persistence, limit, and thread isolation, but it does not yet exercise the new `array_has_all` resource filter against a real LanceDB table. Add that focused integration test before treating the filter expression itself as independently verified against the pinned LanceDB runtime.
+**Test-hardening resolution:** The original fake-query-chain test remains useful for asserting the generated filter expression, and R1.3-F adds a real LanceDB integration test that exercises resource-reference and tool-name filtering before the result limit. The user confirmed that the R1.3-F tests pass. The earlier real-table filter caveat is therefore closed at the focused test boundary.
 
 ### F. R1.3-E boundaries
 
@@ -4737,7 +4767,7 @@ These tests validate the end-to-end relationship between the two stores without 
 
 **Test result:** The user confirmed that all R1.3-H tests pass. The assistant did not independently execute the test suite.
 
-**Repository synchronization note:** At the time of this report update, the branch tree did not contain the proposed standalone file `agents/terminal/retrieval/test_dense_retrieval_pipeline.py`. The existing branch contains the earlier indexer, LanceDB, retriever, and scope test modules, but the final pipeline-test source itself was not visible in the remote branch snapshot. The R1.3-H pass is therefore recorded as user-reported; ensure the test source is committed to this branch if it currently exists only in the local working tree.
+**Repository synchronization:** The branch contains `agents/terminal/retrieval/test_dense_retrieval_pipeline.py`. It covers both the complete SQLite → DenseIndexer → LanceDB → DenseSemanticRetriever → SQLite resolution path and preservation of authoritative SQLite Evidence when dense-index upsert fails. The user confirmed that all tests pass; this remains user-reported validation rather than an independently executed test run.
 
 ### Runtime integration boundary
 
@@ -4754,3 +4784,49 @@ Consequently:
 - passing R1.3-A through R1.3-H tests validates the retrieval subsystem and its storage boundaries, not end-to-end runtime use of semantic retrieval.
 
 Runtime graph integration, including the policy for when to index and when to retrieve, remains a separate future implementation step. Do not infer that retrieval is active merely because the retriever is exported or because Evidence retention is connected.
+
+
+## 84.10 Consolidated status, remaining work, and next phase
+
+### Completed retrieval foundation
+
+- **R1.1:** contracts and search representation.
+- **R1.2-A/B:** deterministic semantic projection, chunk-aware SearchDocuments, Qwen3 embedding provider, batch/query embedding separation, validation, and real-provider smoke validation.
+- **R1.3-A/B:** DenseIndex contract and DenseSearchHit model.
+- **R1.3-C:** persistent workspace-scoped LanceDB index, dependency declaration, resolver/factory, thread and workspace isolation.
+- **R1.3-D:** DenseIndexer write orchestration.
+- **R1.3-E:** DenseSemanticRetriever with authoritative EvidenceStore resolution.
+- **R1.3-F:** thread/workspace isolation and real LanceDB resource/tool prefilter tests.
+- **R1.3-G:** identity, orphan-hit, and authoritative-store failure consistency tests.
+- **R1.3-H:** end-to-end dense indexing/retrieval and index-failure preservation tests.
+
+### Remaining R1 sequence
+
+| Phase | Scope | Status |
+|---|---|---|
+| **R1.4** | Lexical / BM25 retrieval | **NEXT** |
+| R1.5 | Dense + lexical candidate fusion using deterministic RRF | Planned |
+| R1.6 | Retrieval evaluation: Recall@K, Precision@K, ranking, latency, scope, and failure analysis | Planned |
+| R1.7 | Narrow agent-facing retrieval integration boundary | Planned |
+
+R1.7 is the phase that exposes the validated retrieval capability to the Terminal Agent through the public retrieval contract. It is not permission to redesign the existing runtime graph, nor does it settle the final retrieval-trigger policy or implement the Context Builder.
+
+### Separate accepted architectural work
+
+Investigation State / Decision Continuity remains an accepted, separate responsibility with implementation not started. Its minimal vertical slice and sequencing are defined in Section 76. It must remain separate from EvidenceStore and the dense index. Before starting that work, explicitly decide whether it is to be interleaved with the R1.4–R1.7 retrieval sequence or scheduled as a parallel workstream; the existing R1 dependency chain itself still makes R1.4 the next retrieval phase.
+
+### Deferred / non-goal items that remain open
+
+- Dense indexing and semantic retrieval are not automatically invoked by the active runtime graph; integration is scheduled at R1.7.
+- Retrieval trigger policy and Context Builder integration remain higher-level work beyond the narrow R1.7 boundary.
+- Investigation State / Decision Continuity implementation, including ActionAttempt and InvestigationQuestion lifecycle contracts, bounded decision-context projection, and deterministic budgets/constraints.
+- Additional SQLite and agentic-loop Evidence-retention tests not already covered by the dense pipeline tests.
+- SearchDocument projection test maintenance where older tests still assume a one-to-one builder result.
+- Lazy thread-ID resolution in the standalone runner.
+- Compatibility/migration for LanceDB tables created before the current `metadata_json` row schema.
+- R2 reranking, R3 diversity/MMR and chunk deduplication, R4 multi-hop retrieval, and R5 retrieval self-improvement.
+- The previously deferred output/presentation layer for converting raw internal runtime state into useful user-facing output. This must not be addressed by changing the healthy runtime architecture.
+
+### Runtime integration status
+
+The active agentic-loop execution path already retains successful capability results as authoritative Evidence in SQLite. It does not automatically invoke DenseIndexer, write vectors to LanceDB, or call DenseSemanticRetriever before subsequent decisions. Therefore a whole-agent run validates the current runtime and Evidence-retention path, but not automatic semantic retrieval. Keep this boundary explicit until the R1.7 integration work is implemented and tested.

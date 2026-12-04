@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; R1.3-C, R1.3-D, and R1.3-E complete, R1.3-F next  
+> **Status:** Living design record; R1.3-A through R1.3-H complete (test validation user-reported).  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -4376,19 +4376,23 @@ The existing thread-isolation requirement remains distinct from workspace isolat
 - R1.3-C: **COMPLETE**; all five gate conditions are satisfied according to the implementation record and user confirmation.
 - R1.3-D: **COMPLETE** — DenseIndexer write path; implementation and focused orchestration tests are present as recorded in Section 84.
 - R1.3-E: **COMPLETE** — DenseSemanticRetriever; implementation and focused tests are recorded in Section 84.6.
-- R1.3-F onward: not started; R1.3-F remains the next scope/isolation verification phase.
+- R1.3-F: **COMPLETE** — thread/workspace isolation and real LanceDB resource/tool prefilter verification.
+- R1.3-G: **COMPLETE** — authoritative Evidence resolution and index-consistency failure coverage.
+- R1.3-H: **COMPLETE by user-reported test result** — dense retrieval pipeline integration and failure-preservation validation. The test source used for this final validation was not present in the branch tree when this report was updated; see Section 84.9.
 - Investigation State / Decision Continuity: a separate accepted architectural responsibility; it is not implemented by the Evidence-retention changes recorded here.
 
 Do not interpret the new SQLite persistence layer as completion of dense indexing, DenseIndexer, DenseSemanticRetriever, or evidence resolution.
 
 ---
 
-# 84. R1.3-C, R1.3-D, and R1.3-E Completion
+# 84. R1.3-C through R1.3-H Completion
 
 **R1.3-C status:** COMPLETE  
 **R1.3-D status:** COMPLETE  
 **R1.3-E status:** COMPLETE  
-**Next phase:** R1.3-F — Thread/Scope Filtering Verification
+**R1.3-F status:** COMPLETE  
+**R1.3-G status:** COMPLETE  
+**R1.3-H status:** COMPLETE — user-reported test validation  
 
 R1.3-C established the persistent LanceDB DenseIndex boundary:
 
@@ -4688,5 +4692,65 @@ R1.3-E does not add:
 - a retrieval context builder or runtime graph integration;
 - automatic index repair or orphan-index reconciliation.
 
-The active runtime graph remains unchanged. The broader orphan-index consistency matrix remains R1.3-G. R1.3-F remains the next phase for end-to-end thread/scope filtering verification; R1.3-H remains the consolidated dense-retrieval test phase.
+The active runtime graph remains unchanged by R1.3-E. R1.3-F, R1.3-G, and R1.3-H are now recorded as complete in Sections 84.7–84.9. Dense indexing and semantic retrieval are still not wired into the active runtime graph; see Section 84.9.
 
+
+
+## 84.7 R1.3-F — Thread/Scope Filtering Verification
+
+**Status: COMPLETE — December 4, 2026.**
+
+The focused scope-verification tests cover the isolation boundaries required by the dense retrieval design:
+
+- retrieval results are isolated between different `thread_id` values within a workspace;
+- retrieval results are isolated between different workspace roots, even when thread identifiers are the same;
+- the real LanceDB implementation applies the combined resource-reference and tool-name constraints before the requested result limit.
+
+The real LanceDB test is important because it verifies the resource/tool filter behavior against a table rather than only asserting a generated query expression through a fake query chain.
+
+**Test result:** The user confirmed that all R1.3-F tests pass. This is user-reported validation; the assistant inspected the committed test source but did not independently execute the test suite.
+
+## 84.8 R1.3-G — Evidence Resolution & Consistency
+
+**Status: COMPLETE — December 4, 2026.**
+
+R1.3-G hardens the boundary between derived dense-index rows and authoritative SQLite EvidenceRecords. The test matrix covers:
+
+- a returned hit whose `evidence_id` does not match the resolved EvidenceRecord;
+- EvidenceStore lookup failures propagating as storage errors rather than being misclassified as missing records;
+- mixed valid and orphaned hits failing the retrieval operation rather than returning a partial result.
+
+Together with the earlier R1.3-E tests, this preserves the rule that DenseIndex supplies ranked identifiers while EvidenceStore remains authoritative. Missing or inconsistent authoritative records are surfaced explicitly.
+
+**Test result:** The user confirmed that all R1.3-G tests pass. This is user-reported validation; the assistant did not independently execute the test suite.
+
+## 84.9 R1.3-H — Dense Retrieval Pipeline Tests
+
+**Status: COMPLETE — December 4, 2026 (user-reported test validation).**
+
+The final integration-test scope exercises the dense retrieval path across its storage boundaries:
+
+1. Persist authoritative EvidenceRecords in SQLite, index their SearchDocument projections and embeddings into the real workspace-scoped LanceDB index, then retrieve semantically and resolve the returned hits back through SQLite.
+2. Simulate a dense-index upsert failure after Evidence has been persisted and verify that the authoritative SQLite EvidenceRecord remains unchanged.
+
+These tests validate the end-to-end relationship between the two stores without merging their ownership responsibilities: SQLite remains authoritative; LanceDB remains a derived search index.
+
+**Test result:** The user confirmed that all R1.3-H tests pass. The assistant did not independently execute the test suite.
+
+**Repository synchronization note:** At the time of this report update, the branch tree did not contain the proposed standalone file `agents/terminal/retrieval/test_dense_retrieval_pipeline.py`. The existing branch contains the earlier indexer, LanceDB, retriever, and scope test modules, but the final pipeline-test source itself was not visible in the remote branch snapshot. The R1.3-H pass is therefore recorded as user-reported; ensure the test source is committed to this branch if it currently exists only in the local working tree.
+
+### Runtime integration boundary
+
+R1.3-H does **not** connect DenseIndexer or DenseSemanticRetriever to the active runtime graph.
+
+The current graph's isolated agentic-loop path routes from `task_initializer` to `agentic_loop_decision`, then through capability execution / tool analysis / critic decisions. The graph has no DenseIndexer or DenseSemanticRetriever node and no retrieval call in that active path.
+
+There is an important partial integration already present: successful capability results are retained as authoritative Evidence in the workspace-scoped SQLite EvidenceStore through the shared capability execution operation. However, that retention path does not automatically call DenseIndexer, write vectors to LanceDB, or invoke DenseSemanticRetriever before the next agent decision.
+
+Consequently:
+
+- a whole-agent run can exercise the existing capability-result-to-SQLite-Evidence retention path;
+- a whole-agent run does **not** currently exercise dense indexing or semantic retrieval;
+- passing R1.3-A through R1.3-H tests validates the retrieval subsystem and its storage boundaries, not end-to-end runtime use of semantic retrieval.
+
+Runtime graph integration, including the policy for when to index and when to retrieve, remains a separate future implementation step. Do not infer that retrieval is active merely because the retriever is exported or because Evidence retention is connected.

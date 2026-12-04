@@ -26,14 +26,14 @@ This summary is the current source of truth for phase status. Earlier implementa
 | R1.3-A through R1.3-H dense retrieval | **Complete** | Persistent workspace-scoped LanceDB, DenseIndexer, DenseSemanticRetriever, filtering, consistency checks, and pipeline tests are recorded in Sections 80–84. |
 | Active runtime Evidence retention | **Connected** | Successful capability results are retained to SQLite through the shared agentic-loop execution operation. |
 | Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
-| R1.4 lexical/BM25 retrieval | **Next implementation phase** | Not implemented yet. |
+| R1.4 lexical/BM25 retrieval | **Kickoff / design preparation** | Not implemented. The current branch's LexicalIndex contract needs to be aligned with the established dense-index boundary before backend implementation; see Section 84.11. |
 | R1.5 RRF fusion | **Planned** | Depends on dense and lexical candidate generators. |
 | R1.6 retrieval evaluation | **Planned** | Establish a reproducible quality baseline before reranking. |
 | R1.7 retrieval integration boundary | **Planned** | Expose validated retrieval through the agent-facing contract; this is not the final trigger policy or Context Builder. |
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** begin **R1.4 — Lexical / BM25 Retrieval**, following the dependency sequence in Sections 56–57. Keep the active runtime graph unchanged during R1.4. The later R1.7 phase is the planned narrow integration boundary.
+**Immediate next step:** complete the R1.4 design/contract preparation recorded in Section 84.11 before implementing the BM25 backend. Keep the active runtime graph unchanged during R1.4. The later R1.7 phase remains the planned narrow integration boundary.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -4804,7 +4804,7 @@ Runtime graph integration, including the policy for when to index and when to re
 
 | Phase | Scope | Status |
 |---|---|---|
-| **R1.4** | Lexical / BM25 retrieval | **NEXT** |
+| **R1.4** | Lexical / BM25 retrieval | **NEXT — design/contract preparation** |
 | R1.5 | Dense + lexical candidate fusion using deterministic RRF | Planned |
 | R1.6 | Retrieval evaluation: Recall@K, Precision@K, ranking, latency, scope, and failure analysis | Planned |
 | R1.7 | Narrow agent-facing retrieval integration boundary | Planned |
@@ -4830,3 +4830,141 @@ Investigation State / Decision Continuity remains an accepted, separate responsi
 ### Runtime integration status
 
 The active agentic-loop execution path already retains successful capability results as authoritative Evidence in SQLite. It does not automatically invoke DenseIndexer, write vectors to LanceDB, or call DenseSemanticRetriever before subsequent decisions. Therefore a whole-agent run validates the current runtime and Evidence-retention path, but not automatic semantic retrieval. Keep this boundary explicit until the R1.7 integration work is implemented and tested.
+
+## 84.11 R1.4 Kickoff — Lexical / BM25 Retrieval
+
+**Status: KICKOFF / DESIGN PREPARATION. Implementation has not started.**
+
+R1.4 adds a lexical candidate generator alongside the completed dense retrieval path. Its purpose is to improve retrieval for exact technical terms—such as filenames, paths, identifiers, symbols, error messages, and distinctive phrases—that may be poorly represented by semantic similarity alone.
+
+### A. Current repository baseline
+
+The current branch was inspected before recording this plan. The relevant existing contracts and models are:
+
+- `LexicalIndex` is already declared in `agents/terminal/retrieval/contracts.py`.
+- Its current `upsert()` accepts `SearchDocument` objects.
+- Its current `search()` accepts `thread_id`, `query`, and `limit`, and returns `list[RetrievedEvidence]`.
+- The current search contract does not accept `resource_refs` or `tool_name`.
+- Returning `RetrievedEvidence` directly from the index couples the derived index to authoritative Evidence resolution. This differs from the boundary established by R1.3, where an index returns lightweight ranked hits and a separate retriever resolves authoritative records.
+- `SearchDocument` already carries the fields needed to scope lexical candidates: `document_id`, `evidence_id`, `chunk_id`, `text`, `thread_id`, `resource_refs`, `tool_name`, and derived metadata.
+- There is not yet a lexical hit model, BM25 index implementation, lexical indexer, or lexical retriever in the inspected retrieval package.
+
+This is the starting point for R1.4, not a claim that the existing contract is already sufficient.
+
+### B. Contract and ownership direction
+
+R1.4 should preserve the same ownership separation established by dense retrieval:
+
+```text
+EvidenceStore (authoritative EvidenceRecords)
+        |
+        | EvidenceRecord
+        v
+SearchDocumentBuilder
+        |
+        | SearchDocument projections
+        v
+LexicalIndexer
+        |
+        v
+LexicalIndex (derived BM25 index)
+        |
+        | LexicalSearchHit rows only
+        v
+LexicalRetriever
+        |
+        | resolve by (thread_id, evidence_id)
+        v
+EvidenceStore
+        |
+        v
+RetrievedEvidence
+```
+
+The intended contract direction is:
+
+1. Introduce a lightweight `LexicalSearchHit` containing the indexed `document_id`, authoritative `evidence_id`, lexical `score`, and one-based `rank`.
+2. Keep `LexicalIndex` responsible only for indexing/searching derived `SearchDocument` rows and returning hit metadata. It must not return authoritative `EvidenceRecord` objects or `RetrievedEvidence`.
+3. Add a separate lexical retriever that resolves each hit through the injected authoritative EvidenceStore using `(thread_id, evidence_id)`.
+4. Preserve the dense retriever's consistency boundary: missing or mismatched authoritative Evidence, or authoritative metadata that no longer satisfies requested filters, must be surfaced explicitly rather than silently accepted.
+5. Extend lexical search to support optional `resource_refs` and `tool_name` constraints, matching the dense retrieval filter semantics.
+
+These are the intended design constraints for the R1.4 contract work. Exact names and signatures should be finalized against the current models and tests during R1.4-A.
+
+### C. Scope and behavioral requirements
+
+R1.4 includes:
+
+- a BM25-backed lexical index over the existing `SearchDocument` representation;
+- indexing/upsert orchestration from SearchDocuments;
+- persistent workspace-scoped index storage;
+- mandatory thread isolation within a workspace;
+- optional resource-reference and tool-name filtering;
+- filter application before the requested result limit;
+- lexical score and rank preservation through the retriever;
+- authoritative EvidenceStore resolution and consistency checks;
+- tests for indexing, updates, scope isolation, filtering, ranking, and storage-failure boundaries.
+
+The following requirements carry forward from R1.3:
+
+- SQLite EvidenceStore remains the authoritative owner of EvidenceRecords. A lexical index is derived and must not become a second Evidence source.
+- Workspace identity and thread identity are distinct. The lexical database is workspace-scoped, while every query is isolated by `thread_id`.
+- Multiple chunk hits that refer to the same EvidenceRecord remain separate results. Do not deduplicate chunks in R1.4; chunk/result deduplication belongs to the later R3 diversity work.
+- Preserve the index's ordering, score, and one-based rank. Do not add an arbitrary relevance threshold.
+- Resource-reference filtering retains the established all-supplied-refs (AND/set-containment) semantics; tool-name filtering is exact equality.
+- A lexical-index write failure must not mutate, corrupt, or replace authoritative Evidence in SQLite.
+- Retrieval remains separate from reasoning and context construction.
+
+### D. Backend and tokenization decisions still to make
+
+SQLite FTS5 is a candidate backend because it provides a local persistent full-text index with BM25 ranking. **It is not yet a locked decision.** Before selecting it, verify that the Python/SQLite runtime used by this project has FTS5 enabled and test the required query/filter behavior. A different backend should be considered only if the runtime or required semantics make FTS5 unsuitable.
+
+Tokenization must be designed for code-oriented retrieval rather than assumed from general prose search. In particular, test behavior for:
+
+- filenames and file paths;
+- snake_case and camelCase identifiers;
+- class, function, and variable names;
+- dotted/module-qualified names;
+- error messages and stack-trace fragments;
+- punctuation and quoted/special characters in user queries;
+- common technical terms and exact multi-token phrases.
+
+Do not assume that a backend's default tokenizer handles underscores, case transitions, paths, or punctuation in the desired way. Choose preprocessing/tokenization based on focused tests and document the resulting behavior. Query input must be safely translated/escaped so ordinary user text cannot accidentally become invalid backend query syntax.
+
+BM25 score direction and public score convention must also be explicit. For example, SQLite FTS5's raw `bm25()` values sort lower-first; if the public retrieval contract uses higher-is-better scores, normalize consistently and test both score meaning and result ordering. Do not silently mix opposite score conventions between dense and lexical results; R1.5 will define fusion based on ranks, but each source's score should remain interpretable.
+
+Resource filtering must be implemented as a reliable pre-limit constraint. Avoid fragile substring matching against serialized JSON. A normalized resource-reference relation or an equivalent queryable representation should be used if required by the chosen backend.
+
+### E. Proposed implementation sequence
+
+| Subphase | Work | Exit condition |
+|---|---|---|
+| **R1.4-A** | Correct lexical index/retriever contracts and add the lexical hit model. | Index returns lightweight hit rows; authoritative Evidence resolution is a separate responsibility. |
+| **R1.4-B** | Specify and test tokenization, query parsing/escaping, and BM25 score convention. | Code-oriented lexical behavior is explicit and covered by focused tests. |
+| **R1.4-C** | Implement the persistent workspace-scoped BM25 index and its resolver/factory. | Index can be reopened for the same workspace and remains isolated across workspaces. |
+| **R1.4-D** | Implement the LexicalIndexer over SearchDocument projections. | SearchDocuments can be inserted and updated without changing authoritative Evidence. |
+| **R1.4-E** | Implement the LexicalRetriever and authoritative EvidenceStore resolution. | Ranked lexical hits become validated RetrievedEvidence results. |
+| **R1.4-F** | Verify thread, workspace, resource-reference, and tool-name filtering. | All constraints are applied before limit and pass isolation tests. |
+| **R1.4-G** | Add end-to-end pipeline and regression tests. | The lexical path is validated across indexing, search, Evidence resolution, and failure boundaries. |
+
+The first implementation task should be R1.4-A. Backend selection and tokenization should be finalized in their own steps rather than being entangled with the initial contract correction.
+
+### F. Explicit non-goals
+
+R1.4 does not include:
+
+- reciprocal-rank fusion or candidate merging (R1.5);
+- score-based fusion between dense and lexical sources;
+- LLM-based retrieval routing or query rewriting;
+- reranking, MMR, diversity policy, or chunk deduplication;
+- multi-hop retrieval;
+- automatic retrieval triggers or Context Builder integration;
+- active runtime graph changes;
+- final agent-facing integration, which remains R1.7.
+
+The active runtime graph must remain unchanged throughout R1.4. Successful capability execution continues to retain authoritative Evidence through the existing SQLite path; this does not imply that lexical indexing or lexical retrieval is automatically invoked during a whole-agent run.
+
+### G. Validation and decision log
+
+No R1.4 implementation or test result is claimed by this kickoff record. Each subphase should record the actual files changed, test commands/results, and any deviations from the proposed contracts. Backend selection (including FTS5 availability), tokenizer behavior, and exact public score convention remain open until verified in the implementation environment.
+

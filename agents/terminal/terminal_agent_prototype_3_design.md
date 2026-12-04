@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; R1.3-C and R1.3-D complete, R1.3-E next  
+> **Status:** Living design record; R1.3-C, R1.3-D, and R1.3-E complete, R1.3-F next  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -4375,19 +4375,20 @@ The existing thread-isolation requirement remains distinct from workspace isolat
 - R1.3-A and R1.3-B: complete as recorded in Section 80.
 - R1.3-C: **COMPLETE**; all five gate conditions are satisfied according to the implementation record and user confirmation.
 - R1.3-D: **COMPLETE** — DenseIndexer write path; implementation and focused orchestration tests are present as recorded in Section 84.
-- R1.3-E: **NEXT** — DenseSemanticRetriever.
-- R1.3-F onward: not started.
+- R1.3-E: **COMPLETE** — DenseSemanticRetriever; implementation and focused tests are recorded in Section 84.6.
+- R1.3-F onward: not started; R1.3-F remains the next scope/isolation verification phase.
 - Investigation State / Decision Continuity: a separate accepted architectural responsibility; it is not implemented by the Evidence-retention changes recorded here.
 
 Do not interpret the new SQLite persistence layer as completion of dense indexing, DenseIndexer, DenseSemanticRetriever, or evidence resolution.
 
 ---
 
-# 84. R1.3-C Completion and R1.3-D Next Step
+# 84. R1.3-C, R1.3-D, and R1.3-E Completion
 
 **R1.3-C status:** COMPLETE  
 **R1.3-D status:** COMPLETE  
-**Next phase:** R1.3-E — DenseSemanticRetriever
+**R1.3-E status:** COMPLETE  
+**Next phase:** R1.3-F — Thread/Scope Filtering Verification
 
 R1.3-C established the persistent LanceDB DenseIndex boundary:
 
@@ -4527,13 +4528,13 @@ R1.3-D does not:
 - construct RetrievedEvidence;
 - perform lexical retrieval, fusion, or reranking.
 
-Those remain outside this phase. R1.3-E (DenseSemanticRetriever) is the next implementation phase.
+Those remain outside this phase. R1.3-E is recorded as complete in Section 84.6; R1.3-F is the next verification phase.
 
-## 84.5 R1.3-E contract amendment — DenseSearchHit identity
+## 84.5 R1.3-E contract amendment — DenseSearchHit identity and deterministic filters
 
-**Status: DECISION ACCEPTED; implementation pending.**
+**Status: IMPLEMENTED — December 4, 2026.**
 
-The current `DenseSearchHit` contract exposes `document_id`, `score`, and `rank`. However, the public `EvidenceStore.get()` contract resolves authoritative records by `thread_id` and `evidence_id`. The LanceDB rows already retain both identifiers, but the current dense search implementation only copies `document_id` into the returned hit. This leaves the DenseSemanticRetriever without the evidence identity needed to resolve a hit through EvidenceStore.
+The original contract gap was that `DenseSearchHit` exposed `document_id`, `score`, and `rank`, while `EvidenceStore.get()` resolves authoritative records by `thread_id` and `evidence_id`. LanceDB rows already retained both identifiers, but the dense search result did not expose `evidence_id`. R1.3-E resolves this gap by returning both identifiers and using `evidence_id` for authoritative EvidenceStore lookup.
 
 ### A. Contract amendment
 
@@ -4556,12 +4557,136 @@ DenseSemanticRetriever uses `thread_id` and `hit.evidence_id` to call `EvidenceS
 - Keep SearchDocument/chunk-level results; do not deduplicate multiple hits belonging to one EvidenceRecord. Chunk deduplication remains deferred to R3 as specified in Section 71.10.
 - Do not introduce a relevance threshold.
 - Use the same workspace-scoped LanceDB factory as DenseIndexer, with the EvidenceStore injected for the corresponding workspace.
-- Do not silently ignore non-empty `resource_refs` or `tool_name` constraints from EvidenceRetrievalQuery. Their deterministic filtering behavior must be explicitly handled in the retrieval implementation plan; they are not currently accepted by DenseIndex.search(). Thread isolation remains enforced by DenseIndex.
+- Apply deterministic constraints inside DenseIndex before the result limit: `thread_id` is mandatory; every supplied `resource_refs` value must be present on a SearchDocument (AND/set-containment semantics); and a supplied `tool_name` must match exactly. Empty `resource_refs` means no resource filter. These constraints are forwarded by DenseSemanticRetriever and implemented by LanceDB prefiltering.
 - Do not add lexical retrieval, fusion, reranking, retrieval-trigger policy, or runtime graph integration.
 
-### D. Required contract/test updates
+### D. Implementation updates
 
-Update the DenseSearchHit construction in LanceDB and all affected fixtures/tests to include `evidence_id`. Add DenseSemanticRetriever tests for query embedding, empty search results, authoritative Evidence resolution, ranking/score preservation, and explicit failure when a hit cannot be resolved. The broader orphan-index consistency matrix remains part of R1.3-G.
+The DenseSearchHit construction in LanceDB and affected fixtures now include `evidence_id`. DenseSemanticRetriever tests cover query embedding, empty search results, authoritative Evidence resolution, ranking/score preservation, filter forwarding, and explicit failures for missing or filter-inconsistent authoritative Evidence. The broader orphan-index consistency matrix remains part of R1.3-G.
 
-This amendment resolves the identifier gap without weakening the EvidenceStore/DenseIndex ownership boundary.
+This amendment resolves the identifier and filter-contract gaps without weakening the EvidenceStore/DenseIndex ownership boundary.
+
+## 84.6 R1.3-E implementation and validation record
+
+**Status: COMPLETE — December 4, 2026.**
+
+The branch contains the DenseSemanticRetriever implementation and focused tests:
+
+- `agents/terminal/retrieval/dense_semantic_retriever.py`
+- `agents/terminal/retrieval/test_dense_semantic_retriever.py`
+- `agents/terminal/retrieval/test_dense_lancedb_search.py`
+- Updated `agents/terminal/retrieval/models.py`
+- Updated `agents/terminal/retrieval/contracts.py`
+- Updated `agents/terminal/retrieval/dense_lancedb.py`
+- Public exports from `agents/terminal/retrieval/__init__.py`
+
+### A. Implemented retrieval flow
+
+The implementation follows this flow:
+
+```
+EvidenceRetrievalQuery
+        |
+        v
+EmbeddingProvider.embed_queries([query])
+        |
+        v
+Validate one query vector and its dimension
+        |
+        v
+get_workspace_dense_index(workspace_root)
+        |
+        v
+DenseIndex.search(thread_id, vector, limit, filters)
+        |
+        v
+DenseSearchHit(document_id, evidence_id, score, rank)
+        |
+        v
+EvidenceStore.get(thread_id, evidence_id)
+        |
+        v
+RetrievedEvidence[]
+        |
+        v
+EvidenceRetrievalResult
+```
+
+`DenseSemanticRetriever.retrieve()`:
+
+1. validates the thread and query;
+2. embeds exactly one query through `EmbeddingProvider.embed_queries()`;
+3. validates the returned vector count, dimension, numeric values, and finiteness;
+4. constructs the workspace-scoped DenseIndex through the same `get_workspace_dense_index()` factory used by DenseIndexer;
+5. forwards the thread, requested limit, resource references, and tool-name constraint to DenseIndex.search();
+6. resolves each distinct `evidence_id` through the injected authoritative EvidenceStore;
+7. verifies the resolved Evidence identity and re-checks the authoritative record against the requested resource/tool constraints;
+8. constructs one RetrievedEvidence per DenseSearchHit, preserving hit order, score, rank, and the `dense` source label;
+9. returns EvidenceRetrievalResult, with `total_candidates` equal to the number of dense hits returned.
+
+The EvidenceStore is injected rather than constructed inside the retriever, so the caller must supply the store corresponding to the same workspace as the dense index.
+
+### B. DenseSearchHit identity
+
+`DenseSearchHit` now contains:
+
+- `document_id`: the indexed SearchDocument/chunk identity;
+- `evidence_id`: the authoritative EvidenceRecord identity;
+- `score`: the dense similarity score;
+- `rank`: the rank assigned by DenseIndex.
+
+LanceDB reads both identifiers from its stored row and returns them in each hit. DenseIndex continues to return index-level identifiers and ranking metadata only; it does not return EvidenceRecord objects.
+
+### C. Deterministic filter semantics
+
+The public DenseIndex.search contract now accepts optional `resource_refs` and `tool_name` filters in addition to mandatory `thread_id`.
+
+- **Thread:** exact thread isolation is always applied.
+- **Resource references:** when the query supplies multiple references, a SearchDocument must contain **all** of them. This is AND/set-containment semantics, not OR. An empty list applies no resource constraint.
+- **Tool name:** when supplied, the indexed document's tool name must equal the requested value.
+- **Ordering of operations:** the constraints are combined into the LanceDB filter and applied with `prefilter=True` before `limit`, so the limit applies to eligible candidates rather than unfiltered nearest neighbors.
+
+The resource constraint is expressed using LanceDB's `array_has_all(resource_refs, [...])` predicate. The tool constraint is an exact equality predicate. The retriever independently checks the authoritative EvidenceRecord against these constraints so stale or inconsistent index metadata cannot silently produce an invalid result.
+
+### D. Evidence resolution and chunk-level behavior
+
+- A missing authoritative EvidenceRecord for a returned hit raises `EvidenceIndexConsistencyError`.
+- A resolved record whose identity does not match the hit also raises an explicit consistency error.
+- A resolved record that no longer satisfies the requested resource/tool constraints raises an explicit consistency error.
+- Multiple SearchDocument hits that point to the same EvidenceRecord are preserved as separate RetrievedEvidence results. The retriever caches the EvidenceStore lookup for that evidence identity, but does not deduplicate the chunk-level hits.
+- DenseIndex hit order, score, and rank are preserved. No relevance threshold is introduced.
+- `total_candidates` counts the returned DenseSearchHit rows, not distinct EvidenceRecord identities.
+
+### E. Test coverage and validation record
+
+The new focused tests cover:
+
+- query embedding and query-vector forwarding;
+- workspace-scoped factory invocation;
+- forwarding of all deterministic filters;
+- preservation of multiple chunk hits and their rank/score;
+- empty dense-search results;
+- authoritative EvidenceStore resolution;
+- explicit failure for missing Evidence;
+- explicit failure when authoritative resource/tool metadata does not satisfy the query;
+- invalid thread scope rejected before embedding;
+- rejection of a query-embedding count mismatch;
+- construction of the combined thread/resource/tool LanceDB filter with prefiltering before the limit;
+- propagation of `evidence_id` in dense hits.
+
+**Test result:** The user reports that all tests pass after applying the R1.3-E patches. This is user-reported validation. The assistant inspected the branch implementation and test files but did not independently execute the repository test suite.
+
+**Test-hardening caveat:** `test_dense_lancedb_search.py` uses a fake LanceDB query chain to assert the generated filter expression and that `prefilter=True` is requested. The existing `test_dense_lancedb.py` exercises real LanceDB search behavior for core search, persistence, limit, and thread isolation, but it does not yet exercise the new `array_has_all` resource filter against a real LanceDB table. Add that focused integration test before treating the filter expression itself as independently verified against the pinned LanceDB runtime.
+
+### F. R1.3-E boundaries
+
+R1.3-E does not add:
+
+- lexical retrieval, BM25, reciprocal-rank fusion, reranking, or MMR;
+- chunk deduplication or result diversity policy;
+- automatic retrieval triggers or query rewriting;
+- a retrieval context builder or runtime graph integration;
+- automatic index repair or orphan-index reconciliation.
+
+The active runtime graph remains unchanged. The broader orphan-index consistency matrix remains R1.3-G. R1.3-F remains the next phase for end-to-end thread/scope filtering verification; R1.3-H remains the consolidated dense-retrieval test phase.
 

@@ -10,6 +10,7 @@ from .models import (
     DenseSearchHit,
     EvidenceRetrievalResult,
     RetrievedEvidence,
+    LexicalSearchHit,
     SearchDocument,
 )
 
@@ -90,7 +91,9 @@ class LexicalIndex(Protocol):
         thread_id: str,
         query: str,
         limit: int,
-    ) -> list[RetrievedEvidence]: ...
+        resource_refs: list[str] | None = None,
+        tool_name: str | None = None,
+    ) -> list[LexicalSearchHit]: ...
 
 
 class EvidenceRetriever(Protocol):

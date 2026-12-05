@@ -26,6 +26,19 @@ class DenseSearchHit(BaseModel):
     rank: int = Field(
         ge=1,
     )
+    
+class LexicalSearchHit(BaseModel):
+    """
+    Index-level result produced by lexical search.
+
+    The lexical index returns identifiers and ranking metadata only.
+    Authoritative EvidenceRecord resolution happens in the retriever.
+    """
+
+    document_id: str = Field(min_length=1)
+    evidence_id: str = Field(min_length=1)
+    score: float
+    rank: int = Field(ge=1)
 
 class RetrievedEvidence(BaseModel):
     """

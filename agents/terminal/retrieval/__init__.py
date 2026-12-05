@@ -12,6 +12,7 @@ from agents.terminal.retrieval.embedding import (
 )
 from agents.terminal.retrieval.models import (
     DenseSearchHit,
+    LexicalSearchHit,
     EmbeddedDocument,
     EvidenceRetrievalResult,
     RetrievedEvidence,
@@ -41,6 +42,7 @@ from agents.terminal.retrieval.dense_semantic_retriever import (
 __all__ = [
     "DenseIndex",
     "DenseSearchHit",
+    "LexicalSearchHit",
     "EmbeddingProvider",
     "EmbeddingProviderError",
     "EmbeddedDocument",

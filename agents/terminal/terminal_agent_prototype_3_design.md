@@ -26,14 +26,14 @@ This summary is the current source of truth for phase status. Earlier implementa
 | R1.3-A through R1.3-H dense retrieval | **Complete** | Persistent workspace-scoped LanceDB, DenseIndexer, DenseSemanticRetriever, filtering, consistency checks, and pipeline tests are recorded in Sections 80–84. |
 | Active runtime Evidence retention | **Connected** | Successful capability results are retained to SQLite through the shared agentic-loop execution operation. |
 | Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
-| R1.4 lexical/BM25 retrieval | **Kickoff / design preparation** | Not implemented. The current branch's LexicalIndex contract needs to be aligned with the established dense-index boundary before backend implementation; see Section 84.11. |
+| R1.4 lexical/BM25 retrieval | **R1.4-A contract patch present; validation pending; R1.4-B design underway** | `LexicalSearchHit` and the lightweight `LexicalIndex` search contract are present. The current lexical contract test still has an invalid identity assertion for `tool_name`; see Sections 84.11–84.12. |
 | R1.5 RRF fusion | **Planned** | Depends on dense and lexical candidate generators. |
 | R1.6 retrieval evaluation | **Planned** | Establish a reproducible quality baseline before reranking. |
 | R1.7 retrieval integration boundary | **Planned** | Expose validated retrieval through the agent-facing contract; this is not the final trigger policy or Context Builder. |
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** complete the R1.4 design/contract preparation recorded in Section 84.11 before implementing the BM25 backend. Keep the active runtime graph unchanged during R1.4. The later R1.7 phase remains the planned narrow integration boundary.
+**Immediate next step:** complete R1.4-A validation and R1.4-B's tokenizer/query/score specification before implementing the BM25 backend. Keep the active runtime graph unchanged during R1.4. The later R1.7 phase remains the planned narrow integration boundary.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -4968,3 +4968,107 @@ The active runtime graph must remain unchanged throughout R1.4. Successful capab
 
 No R1.4 implementation or test result is claimed by this kickoff record. Each subphase should record the actual files changed, test commands/results, and any deviations from the proposed contracts. Backend selection (including FTS5 availability), tokenizer behavior, and exact public score convention remain open until verified in the implementation environment.
 
+
+
+## 84.12 R1.4-A Status and R1.4-B Design — Tokenization, Query Safety, and Score Semantics
+
+### A. R1.4-A repository status
+
+The current branch contains the R1.4-A contract changes:
+
+- `LexicalSearchHit` is defined in `agents/terminal/retrieval/models.py` with `document_id`, `evidence_id`, `score`, and one-based `rank`.
+- `LexicalIndex.upsert` accepts `SearchDocument` objects.
+- `LexicalIndex.search` accepts `thread_id`, `query`, `limit`, optional `resource_refs`, and optional `tool_name`, and returns `list[LexicalSearchHit]`.
+- `LexicalSearchHit` is exported from the retrieval package.
+
+**Validation is not yet complete.** In `agents/terminal/retrieval/test_lexical_contracts.py`, the assertion for the optional `tool_name` annotation currently uses identity comparison:
+
+```python
+assert hints["tool_name"] is str | None
+```
+
+It must use equality, consistent with the adjacent `resource_refs` assertion:
+
+```python
+assert hints["tool_name"] == str | None
+```
+
+The implementation annotation itself is correct. Until the test assertion is corrected and the focused test file passes, R1.4-A is recorded as implemented but not fully validated. The branch also has two unused imports in `contracts.py` (`ast.List` and `RetrievedEvidence`) that should be removed as cleanup; they do not change the contract.
+
+### B. R1.4-B scope
+
+R1.4-B is a specification-and-focused-tests phase. It must settle three connected behaviors before R1.4-C chooses and implements the persistent BM25 backend:
+
+1. How searchable document text and user queries are normalized/tokenized for code-oriented retrieval.
+2. How user query text is translated safely into backend query syntax, including punctuation and quoted/special characters.
+3. What score direction the public lexical retrieval contract exposes and how backend-native scores are normalized.
+
+R1.4-B must not implement the persistent index, LexicalIndexer, LexicalRetriever, EvidenceStore resolution, RRF, runtime integration, or retrieval triggering. Those remain later R1.4 phases or explicit non-goals.
+
+### C. Repository facts relevant to backend selection
+
+The existing authoritative store is implemented in `agents/terminal/evidence/sqlite_store.py` using Python's standard-library `sqlite3`. It creates a workspace-scoped SQLite database, uses parameterized SQL for values, and stores authoritative EvidenceRecords separately from derived retrieval indexes.
+
+The repository's `requirements.txt` does not declare a separate SQLite driver or an FTS5 package. That does **not** establish whether the actual Python/SQLite runtime has FTS5 enabled. FTS5 availability must be checked in the exact Python interpreter/environment used by the project, for example by attempting to create a temporary FTS5 virtual table and recording `sqlite3.sqlite_version` and the result. Do not infer FTS5 support from the Python version or from the presence of `sqlite3`.
+
+SQLite FTS5 remains a candidate, not a locked backend. If FTS5 is available, verify its tokenizer and query semantics against the tests below before committing to it. If it is unavailable, assess a viable local BM25 implementation without changing the EvidenceStore authority boundary.
+
+### D. Code-oriented tokenization test specification
+
+The tests should describe observable retrieval behavior, not merely assert an internal tokenizer's token list. Build a small deterministic corpus and queries that establish whether relevant documents are retrievable and correctly ranked.
+
+The minimum corpus/query cases are:
+
+| Category | Representative content/query | Behavior to establish |
+|---|---|---|
+| File names and paths | `runtime_critic_result_node.py`, `agents/terminal/retrieval/` | Filename and path components remain searchable; path punctuation does not make the query invalid. |
+| snake_case | `update_remaining_tasks` | Exact identifier and component terms can be found. |
+| camelCase / PascalCase | `TaskPlanManager`, `updateRemainingTasks` | Case transitions are handled consistently; whole identifier and useful subterms are discoverable. |
+| Dotted names | `agents.terminal.evidence.sqlite_store`, `EvidenceStore.get` | Module/member components remain searchable without requiring users to reproduce punctuation exactly. |
+| Error text | `EvidenceIndexConsistencyError: missing authoritative record` | Error class names and meaningful message terms are retrievable. |
+| Punctuation / symbols | `C:\\workspace\\src\\file.py`, `foo::bar()`, `--flag=value` | Ordinary punctuation-heavy input is safe and does not accidentally become query operators or malformed syntax. |
+| Quoted phrases | `"authoritative EvidenceRecord"` | Phrase intent is either supported explicitly or treated literally under a documented policy. |
+| Technical terms | repeated common words plus rare identifiers | Ranking favors more discriminative matches while retaining useful matches for common technical vocabulary. |
+
+The exact normalization strategy is still open. Do not assume the backend's default tokenizer handles underscores, camel-case boundaries, dots, slashes, backslashes, colons, or Unicode as desired. Compare candidate approaches using the same corpus. If normalization expands identifiers into component terms, preserve the ability to search the intact identifier as well; avoid a transformation that makes exact identifier queries impossible.
+
+Document normalization and query normalization must be compatible. The implementation must apply the same relevant token-boundary rules to both sides. Keep the original `SearchDocument.text` unchanged as the derived source representation; any normalized/index-specific text should remain an index projection rather than mutating EvidenceRecord or SearchDocument authority.
+
+### E. Query parsing and safety contract
+
+Treat the user's query as data, not as trusted backend query-language syntax.
+
+The R1.4-B tests must establish:
+
+- ordinary unquoted text is accepted, including punctuation-heavy code terms;
+- malformed quotes, unmatched parentheses, operator-looking words, wildcard characters, and backend-specific syntax cannot cause an uncaught parser error;
+- a user cannot broaden or alter the query by injecting backend operators;
+- any supported phrase syntax is explicit and documented; otherwise quoted text is handled literally;
+- empty/whitespace-only queries are rejected or return an explicitly documented empty result, consistently with the retrieval API's validation policy;
+- backend values are bound/escaped through the backend's safe interface rather than interpolated into SQL or FTS expressions.
+
+For SQLite specifically, parameterized SQL protects SQL values, but it does not by itself make an FTS5 MATCH expression literal: the MATCH value has its own query grammar. The implementation must therefore use a deliberate query encoder/parser or a documented literal-token strategy, and tests must include syntax characters that would otherwise be interpreted by FTS5.
+
+Do not silently strip meaningful code punctuation before query construction. Normalization should preserve the searchable identity of code symbols while preventing user input from becoming executable query syntax.
+
+### F. BM25 score convention
+
+Adopt **higher-is-better** as the public score convention for `LexicalSearchHit.score`.
+
+This is consistent with the dense retrieval adapter, which exposes cosine similarity as `1.0 - distance`, and avoids making callers remember that a lexical backend may use the opposite ordering. The lexical index must return results ordered best-first, with one-based ranks matching that order.
+
+If SQLite FTS5 is selected, its raw `bm25()` values use lower-is-better ordering. The adapter must normalize the value (for example, by negating the raw score) before exposing it through `LexicalSearchHit.score`. Preserve the normalized score's numeric meaning and test that a more relevant match receives a higher public score. Do not apply arbitrary min-max normalization across a query's result set unless a later measured requirement justifies it.
+
+Dense and lexical scores are not assumed to be directly comparable. R1.5 fusion is rank-based reciprocal-rank fusion; it must not rely on comparing raw dense and lexical score magnitudes. Keep the lexical score interpretable within its own retrieval source.
+
+### G. R1.4-B focused exit criteria
+
+R1.4-B is complete only when:
+
+1. The chosen tokenizer/normalization behavior is documented and covered by deterministic code-oriented retrieval tests.
+2. Query parsing/escaping safely handles punctuation, quotes, malformed syntax, and operator-looking input without uncaught backend errors or query broadening.
+3. Public lexical scores are higher-is-better, ordered best-first, and ranks are one-based and consistent with the order.
+4. The actual runtime's FTS5 availability is recorded if FTS5 remains the selected candidate; if unavailable, the alternative backend decision and rationale are recorded.
+5. The tests demonstrate the intended behavior against the selected backend rather than only testing helper functions in isolation.
+
+No BM25 backend implementation, lexical indexing pipeline, retrieval integration, or RRF work is claimed by this section. R1.4-C remains the next implementation phase after R1.4-B's decisions are validated.

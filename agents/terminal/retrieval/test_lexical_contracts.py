@@ -62,5 +62,5 @@ def test_lexical_index_search_returns_hits_and_supports_filters():
     assert hints["query"] is str
     assert hints["limit"] is int
     assert hints["resource_refs"] == list[str] | None
-    assert hints["tool_name"] is str | None
+    assert hints["tool_name"] == str | None
     assert hints["return"] == list[LexicalSearchHit]

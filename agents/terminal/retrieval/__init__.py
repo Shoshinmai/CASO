@@ -33,6 +33,13 @@ from agents.terminal.retrieval.dense_indexer import (
     DenseIndexerError,
     DenseIndexingResult,
 )
+from agents.terminal.retrieval.lexical_sqlite import (
+    LexicalIndexError,
+    SQLiteFTS5LexicalIndex,
+    SQLiteLexicalIndexConfig,
+    get_workspace_lexical_index,
+    resolve_workspace_lexical_db_path,
+)
 from agents.terminal.retrieval.dense_semantic_retriever import (
     DenseSemanticRetriever,
     DenseSemanticRetrieverError,
@@ -66,4 +73,9 @@ __all__ = [
     "DenseSemanticRetriever",
     "DenseSemanticRetrieverError",
     "EvidenceIndexConsistencyError",
+    "LexicalIndexError",
+    "SQLiteFTS5LexicalIndex",
+    "SQLiteLexicalIndexConfig",
+    "get_workspace_lexical_index",
+    "resolve_workspace_lexical_db_path",
 ]

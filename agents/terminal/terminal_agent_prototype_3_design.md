@@ -5162,3 +5162,89 @@ The focused tests establish that the normalizer and query encoder work with the 
 - **R1.4-C:** next — implement the persistent workspace-scoped SQLite FTS5/BM25 index and resolver/factory.
 
 The active runtime graph remains unchanged. Lexical indexing and retrieval are not automatically invoked by whole-agent execution. R1.7 remains the planned narrow integration boundary.
+
+
+## 84.14 R1.4-C Implementation Review and Completion
+
+This section records the R1.4-C implementation review and supersedes the R1.4-C “next” status in Section 84.13. The review is limited to the lexical-index boundary; it does not claim that lexical indexing is wired into the active runtime graph.
+
+### A. R1.4-C decision
+
+R1.4-C selected a persistent, workspace-scoped SQLite FTS5 index using the standard-library `sqlite3` interface. This is the correct decision for the current architecture:
+
+- SQLite FTS5 is available in the project interpreter (the user previously confirmed SQLite 3.43.1 with FTS5 support).
+- It provides a local persistent full-text index and BM25 ranking without introducing another database service or a separate SQLite driver.
+- It keeps lexical retrieval physically separate from the authoritative EvidenceStore and from the LanceDB dense index.
+- It allows the same workspace identity convention to be used for the lexical database while retaining thread-level filtering inside the index.
+
+The implementation uses a separate `lexical.sqlite3` file under the existing CASO user-data workspace directory. It does not add lexical tables to `evidence.sqlite3`, and it does not store vectors or alter EvidenceRecord.
+
+### B. Implementation verified in the branch
+
+The following repository files were inspected:
+
+| File | Verified implementation |
+|---|---|
+| `agents/terminal/retrieval/lexical_sqlite.py` | Persistent SQLite FTS5 adapter, workspace path resolver, factory, upsert/search operations, BM25 score mapping, and input validation |
+| `agents/terminal/retrieval/lexical_text.py` | Shared document/query normalization and FTS5 query encoding established in R1.4-B |
+| `agents/terminal/retrieval/models.py` | Lightweight `LexicalSearchHit` result model and derived `SearchDocument` model |
+| `agents/terminal/retrieval/contracts.py` | Provider-agnostic `LexicalIndex` protocol |
+| `agents/terminal/retrieval/__init__.py` | Public exports for the lexical index implementation and factory |
+| `agents/terminal/evidence/sqlite_store.py` | Existing authoritative EvidenceStore and workspace identity convention |
+| `agents/terminal/retrieval/search_document.py` | Deterministic SearchDocument identity includes thread, evidence, and chunk identity |
+
+The concrete implementation decisions are:
+
+1. **Separate derived store:** `SQLiteFTS5LexicalIndex` writes only to the workspace's `lexical.sqlite3`. SQLite EvidenceStore remains authoritative for EvidenceRecords.
+2. **Workspace identity:** `resolve_workspace_lexical_db_path` resolves an existing workspace directory, applies the same normalized-path SHA-256 workspace key convention as EvidenceStore, and places the database at `terminal-agent/workspaces/<workspace-key>/lexical.sqlite3`.
+3. **FTS schema:** the `lexical_documents` FTS5 virtual table stores normalized text plus unindexed document/evidence/thread/tool identifiers and uses the `unicode61` tokenizer.
+4. **Resource filtering:** resource references are stored in a separate relational table keyed by document and reference. The search query enforces all requested references through a count-of-distinct-matches predicate.
+5. **Thread/tool filtering:** thread scope is mandatory; tool filtering is exact when supplied. These predicates and the resource predicate are part of the SQL query before `LIMIT` is applied.
+6. **Replacement semantics:** upsert deletes the previous FTS row and resource rows for each document identifier, then inserts the replacement within one SQLite transaction. Duplicate document identifiers in a single upsert batch are rejected.
+7. **Ranking semantics:** FTS5 `bm25()` is ordered ascending (lower native values are better). The adapter exposes the negated value so `LexicalSearchHit.score` follows the public higher-is-better convention. Returned ranks are one-based and follow the SQL best-first ordering; row ID provides deterministic tie ordering.
+8. **Async boundary:** database work is dispatched through `asyncio.to_thread`; connections use a timeout, busy timeout, and WAL mode.
+9. **Error boundary:** SQLite failures are surfaced as `LexicalIndexError`; FTS5 initialization failures are identified at connection/schema initialization.
+10. **Scope boundary:** the adapter does not build SearchDocuments, access EvidenceStore, resolve EvidenceRecords, perform RRF, or invoke runtime retrieval orchestration.
+
+The deterministic SearchDocument builder includes `thread_id`, `evidence_id`, and `chunk_id` in its document identity. This makes document-level replacement compatible with the current builder's identity convention while keeping thread filtering explicit at query time.
+
+### C. R1.4-C test coverage and validation status
+
+The R1.4-C focused test module is `agents/terminal/retrieval/test_lexical_sqlite.py`. Its intended coverage includes:
+
+- persistence across separate index instances;
+- replacing an existing document rather than retaining stale indexed content;
+- thread isolation;
+- resource and tool filtering before the result limit;
+- requiring every requested resource reference;
+- higher-is-better public BM25 scores and rank/order consistency;
+- empty and punctuation-only queries;
+- duplicate document-ID rejection and invalid search arguments;
+- deterministic workspace database paths and factory construction.
+
+The user confirms that the corrected local test suite now passes. This is recorded as **user-reported validation**; pytest was not independently executed as part of this repository review. The implementation and its surrounding contracts were inspected in the target branch.
+
+### D. R1.4-C scope and non-goals
+
+R1.4-C completes the persistent lexical index adapter and its storage/query contracts. It does not complete the full lexical retrieval pipeline.
+
+The following remain outside R1.4-C:
+
+- a lexical indexing orchestrator that projects authoritative EvidenceRecords into SearchDocuments and writes them to this index;
+- a lexical retriever that resolves returned evidence identifiers against EvidenceStore and produces the public retrieved-evidence result;
+- dense/lexical candidate fusion (R1.5);
+- retrieval evaluation and corpus-level tuning (R1.6);
+- automatic indexing/retrieval invocation from the active runtime graph;
+- runtime retrieval triggering, context construction, reranking, diversity, or deduplication.
+
+The active runtime graph remains unchanged. The EvidenceStore is still the authority; the lexical index is a derived workspace-scoped search representation. The R1.7 narrow integration boundary remains the planned point for introducing retrieval into runtime orchestration.
+
+### E. R1.4 status and next step
+
+- **R1.4-A:** complete — lexical result model and provider-agnostic index protocol.
+- **R1.4-B:** complete — code-oriented normalization, FTS5 query encoding, query-safety behavior, and higher-is-better score convention.
+- **R1.4-C:** complete — persistent workspace-scoped SQLite FTS5/BM25 index, resolver/factory, replacement semantics, filtering, and score/rank mapping.
+- **R1.4-D/E:** remain to be planned/implemented as separate lexical indexing and retrieval orchestration work; do not infer their completion from the presence of the low-level index adapter.
+- **R1.5:** next roadmap phase — dense/lexical candidate fusion using rank-based reciprocal-rank fusion.
+
+No runtime architecture change is required for R1.4-C. The next work should build on the existing `LexicalIndex` contract rather than expanding the SQLite adapter into an EvidenceStore client or runtime orchestrator.

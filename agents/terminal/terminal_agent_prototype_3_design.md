@@ -26,14 +26,14 @@ This summary is the current source of truth for phase status. Earlier implementa
 | R1.3-A through R1.3-H dense retrieval | **Complete** | Persistent workspace-scoped LanceDB, DenseIndexer, DenseSemanticRetriever, filtering, consistency checks, and pipeline tests are recorded in Sections 80–84. |
 | Active runtime Evidence retention | **Connected** | Successful capability results are retained to SQLite through the shared agentic-loop execution operation. |
 | Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
-| R1.4 lexical/BM25 retrieval | **R1.4-A contract patch present; validation pending; R1.4-B design underway** | `LexicalSearchHit` and the lightweight `LexicalIndex` search contract are present. The current lexical contract test still has an invalid identity assertion for `tool_name`; see Sections 84.11–84.12. |
+| R1.4 lexical/BM25 retrieval | **R1.4-A complete; R1.4-B lexical text/query layer implemented and focused tests user-reported passing; R1.4-C next** | `LexicalSearchHit` contract, code-aware normalization, FTS5 literal-term query encoding, and in-memory FTS5 behavior tests are present. Public lexical score convention is higher-is-better; actual BM25 score conversion/ranking validation belongs to R1.4-C. See Section 84.13. |
 | R1.5 RRF fusion | **Planned** | Depends on dense and lexical candidate generators. |
 | R1.6 retrieval evaluation | **Planned** | Establish a reproducible quality baseline before reranking. |
 | R1.7 retrieval integration boundary | **Planned** | Expose validated retrieval through the agent-facing contract; this is not the final trigger policy or Context Builder. |
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** complete R1.4-A validation and R1.4-B's tokenizer/query/score specification before implementing the BM25 backend. Keep the active runtime graph unchanged during R1.4. The later R1.7 phase remains the planned narrow integration boundary.
+**Immediate next step:** implement R1.4-C, the persistent workspace-scoped SQLite FTS5/BM25 index. R1.4-A is complete, and R1.4-B's normalization/query-encoding layer and focused FTS5 tests are present. Keep the active runtime graph unchanged during R1.4. The later R1.7 phase remains the planned narrow integration boundary.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -5072,3 +5072,93 @@ R1.4-B is complete only when:
 5. The tests demonstrate the intended behavior against the selected backend rather than only testing helper functions in isolation.
 
 No BM25 backend implementation, lexical indexing pipeline, retrieval integration, or RRF work is claimed by this section. R1.4-C remains the next implementation phase after R1.4-B's decisions are validated.
+
+
+## 84.13 R1.4-A Completion and R1.4-B Implementation Status
+
+This section supersedes the validation-pending statements in Section 84.12. Section 84.12 is retained as the design snapshot recorded before the local implementation and validation.
+
+### A. Branch verification
+
+The branch `domain-expansion/knowledge-and-self-improvement-design` is two commits ahead of the previous report update commit `70edd802d53bab3eb855c46f60ec67bc147c2714`, with no commits behind that baseline. The two-commit comparison shows these source/test changes:
+
+| File | Change | Verified contents |
+|---|---|---|
+| `agents/terminal/retrieval/lexical_text.py` | Added | Code-oriented lexical normalization and FTS5 query encoding |
+| `agents/terminal/retrieval/test_lexical_text.py` | Added | Focused normalization, query-safety, and in-memory FTS5 behavior tests |
+| `agents/terminal/retrieval/test_lexical_contracts.py` | Modified | Corrected the optional `tool_name` annotation assertion from identity comparison to equality |
+
+The current branch file contents were inspected. The report update does not change implementation files.
+
+### B. R1.4-A status — complete
+
+The lightweight lexical contract is present:
+
+- `LexicalSearchHit` carries `document_id`, `evidence_id`, `score`, and one-based `rank`.
+- `LexicalIndex.upsert` accepts `SearchDocument` objects.
+- `LexicalIndex.search` accepts thread scope, query, limit, and optional resource/tool filters, and returns lightweight `LexicalSearchHit` objects.
+- `LexicalSearchHit` is exported from the retrieval package.
+- The incorrect `tool_name` annotation assertion identified in Section 84.12 has been corrected in the latest branch change.
+
+The user reports that the corrected lexical contract test passes. The assistant inspected the repository changes but did not independently execute pytest.
+
+### C. R1.4-B implementation — present; tests user-reported passing
+
+The branch adds `agents/terminal/retrieval/lexical_text.py` with two public helpers:
+
+- `normalize_lexical_text(text)`: produces a derived, FTS5-friendly representation. It extracts alphanumeric identifier segments, case-folds them, splits common code separators and camel-case/acronym boundaries, and adds a compact identifier token for structured identifiers.
+- `build_fts5_query(query)`: applies the same normalization to query text, quotes each normalized token, and joins terms with FTS5 `OR`. User-supplied punctuation and query syntax are not copied into the MATCH expression. Empty or punctuation-only input produces an empty query.
+
+The original `SearchDocument.text` is not modified. The normalization function produces a separate index-oriented string, preserving the source representation for other retrieval paths.
+
+The selected FTS5 tokenizer in the focused fixture is `unicode61`. The user previously confirmed SQLite 3.43.1 with FTS5 available in the project interpreter. The new tests create an in-memory FTS5 virtual table and exercise actual MATCH behavior rather than testing only helper output.
+
+The added test coverage includes:
+
+- snake_case, camelCase/PascalCase, dotted module names, and Windows-style paths;
+- retrieval by identifier components;
+- error-class names combined with meaningful error-message terms;
+- quoted input, punctuation-heavy terms, unmatched quotes/parentheses, wildcard characters, and operator-looking words;
+- empty and punctuation-only queries;
+- confirmation that normalized query terms are quoted in the generated MATCH expression.
+
+The user reports that both commands pass:
+
+```bash
+pytest agents/terminal/retrieval/test_lexical_text.py -q
+pytest agents/terminal/retrieval/test_lexical_contracts.py -q
+```
+
+These results are recorded as **user-reported**; they were not independently executed during this repository review.
+
+### D. Decisions established by R1.4-B
+
+| Concern | Decision |
+|---|---|
+| Backend candidate | SQLite FTS5; FTS5 availability confirmed in the user's SQLite 3.43.1 environment |
+| FTS5 tokenizer in focused tests | `unicode61` |
+| Identifier normalization | Retain searchable components and add a compact token for structured identifiers |
+| Query normalization | Use the same normalization rules as indexed text |
+| Query syntax | Treat user input as data; quote normalized terms and join them with OR |
+| Phrase behavior | Quotation marks in input are treated as delimiters; they do not request phrase search |
+| Empty/punctuation-only query | Encode as an empty string; the focused fixture returns no hits |
+| Original SearchDocument | Remains unchanged; normalized text is a derived lexical representation |
+| Public lexical score convention | Higher-is-better; results are intended to be best-first with one-based ranks |
+
+The OR query semantics deliberately favor recall. The compact identifier token supports lookup by a complete normalized identifier while the component tokens allow retrieval when users search for only part of a symbol.
+
+### E. Scope boundary and remaining validation
+
+R1.4-B establishes normalization and query-encoding behavior. It does **not** implement the persistent BM25 index, indexer, retriever, EvidenceStore resolution, scope/filter enforcement, RRF, or runtime integration.
+
+The higher-is-better score convention is now a design decision, but the actual FTS5 `bm25()` conversion, score ordering, and rank assignment cannot be validated until the index implementation exists. SQLite FTS5's native BM25 ordering is lower-is-better; R1.4-C must normalize that convention before exposing `LexicalSearchHit.score`. R1.4-C must add backend-level tests proving that more relevant results receive higher public scores and that ranks match best-first order.
+
+The focused tests establish that the normalizer and query encoder work with the selected FTS5 tokenizer for the covered examples. They do not yet establish corpus-level ranking quality, exact identifier weighting, or behavior under a persistent workspace-scoped index. Those remain implementation/evaluation concerns rather than reasons to expand R1.4-B.
+
+### F. Current phase status and next step
+
+- **R1.4-A:** complete; contract correction and test assertion fix are present.
+- **R1.4-B:** normalization/query-encoding implementation and focused FTS5 tests are present; test success is user-reported. Higher-is-better score convention is decided; backend score conversion remains for R1.4-C.
+- **R1.4-C:** next — implement the persistent workspace-scoped SQLite FTS5/BM25 index and resolver/factory.
+
+The active runtime graph remains unchanged. Lexical indexing and retrieval are not automatically invoked by whole-agent execution. R1.7 remains the planned narrow integration boundary.

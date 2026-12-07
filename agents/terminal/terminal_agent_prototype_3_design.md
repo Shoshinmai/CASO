@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-E complete (R1.4-D/E test validation user-reported); R1.4-F is the next verification step.  
+> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; R1.5 RRF is the next implementation phase.  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -26,14 +26,14 @@ This summary is the current source of truth for phase status. Earlier implementa
 | R1.3-A through R1.3-H dense retrieval | **Complete** | Persistent workspace-scoped LanceDB, DenseIndexer, DenseSemanticRetriever, filtering, consistency checks, and pipeline tests are recorded in Sections 80–84. |
 | Active runtime Evidence retention | **Connected** | Successful capability results are retained to SQLite through the shared agentic-loop execution operation. |
 | Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
-| R1.4 lexical/BM25 retrieval | **R1.4-A through R1.4-E complete; R1.4-F next** | Contracts, normalization/query encoding, persistent SQLite FTS5/BM25 index, LexicalIndexer, and Evidence-resolving LexicalRetriever are implemented. Scope/filter verification and end-to-end pipeline regression gates remain. See Sections 84.11 and 84.14–84.16. |
-| R1.5 RRF fusion | **Planned after R1.4-G** | Begin only after the complete lexical indexing/retrieval path and its scope/pipeline gates are validated. |
+| R1.4 lexical/BM25 retrieval | **R1.4-A through R1.4-F complete; R1.4-G waived** | Contracts, normalization/query encoding, persistent SQLite FTS5/BM25 index, LexicalIndexer, Evidence-resolving LexicalRetriever, and scope/filter verification are complete. The separate end-to-end pipeline/regression test phase was explicitly waived; this is not recorded as a passing test gate. See Sections 84.17 and 84.11–84.16 for the historical plan. |
+| R1.5 RRF fusion | **Next** | Proceed after completion of R1.4-A through R1.4-F. R1.4-G was a test-only end-to-end/regression gate and is waived by explicit project decision; retain the unverified end-to-end pipeline as a known risk. |
 | R1.6 retrieval evaluation | **Planned** | Establish a reproducible quality baseline before reranking. |
 | R1.7 retrieval integration boundary | **Planned** | Expose validated retrieval through the agent-facing contract; this is not the final trigger policy or Context Builder. |
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** complete **R1.4-F — scope/filter verification**. R1.4-A through R1.4-C established the contracts, normalization/query encoding, and persistent workspace-scoped SQLite FTS5/BM25 adapter. R1.4-D added the lexical indexing orchestrator, and R1.4-E added authoritative Evidence resolution for lexical hits. R1.4-F and R1.4-G remain before R1.5 RRF fusion. Keep the active runtime graph unchanged throughout R1.4; R1.7 remains the planned narrow integration boundary.
+**Immediate next step:** begin **R1.5 — dense/lexical candidate fusion (RRF)**. R1.4-A through R1.4-F are complete. R1.4-G consisted of end-to-end pipeline/regression tests rather than a new implementation component; it has been explicitly waived at the user's direction and must not be represented as passed. Carry the missing end-to-end validation as a known risk while implementing RRF. Keep the active runtime graph unchanged; R1.7 remains the planned narrow integration boundary.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -5386,6 +5386,56 @@ R1.4-D/E do not add automatic indexing or retrieval to the active runtime graph.
 - **R1.4-C:** complete — persistent SQLite FTS5/BM25 index.
 - **R1.4-D:** complete — LexicalIndexer.
 - **R1.4-E:** complete — LexicalRetriever and authoritative Evidence resolution.
-- **R1.4-F:** next — scope/filter verification, including workspace/thread isolation and pre-limit filtering.
-- **R1.4-G:** pending — end-to-end indexing → lexical search → authoritative Evidence resolution and regression coverage.
-- **R1.5:** remains gated on successful completion of R1.4-G.
+- **R1.4-F:** complete — scope/filter verification, including workspace/thread isolation and pre-limit filtering; user reports all focused and retrieval tests pass.
+- **R1.4-G:** waived — end-to-end indexing → lexical search → authoritative Evidence resolution and regression tests were a verification-only phase; they were not run as a separate gate and are not marked passed.
+- **R1.5:** next — proceed with RRF under the explicit R1.4-G waiver; preserve the end-to-end validation gap as a known risk.
+
+
+## 84.17 R1.4-F Completion and R1.4-G Waiver
+
+**Status:** R1.4-F complete; R1.4-G explicitly waived — December 7, 2026.
+
+This section is the current completion record and supersedes the R1.4-F/R1.4-G next-step statements in the earlier roadmap snapshots, including Sections 84.15 and 84.16.
+
+### A. R1.4-F — Scope/filter verification complete
+
+The user confirms that **all tests pass** after the R1.4-F workspace-isolation verification work. This is recorded as **user-reported validation**; the repository reviewer did not independently execute pytest or verify a CI run.
+
+The verification review established the following coverage:
+
+- **Workspace isolation:** separate workspace roots resolve to separate lexical database paths; an explicit test was added to exercise data isolation across those workspaces.
+- **Thread isolation:** lexical search is constrained to the requested thread.
+- **Resource filtering:** all requested resource references must match (AND/set-containment semantics).
+- **Tool filtering:** supplied tool names are matched exactly.
+- **Filter-before-limit behavior:** scope and metadata predicates are applied before the SQL result limit.
+- **Authoritative filter validation:** LexicalRetriever checks resolved Evidence metadata against requested filters and reports consistency failures rather than returning mismatched evidence.
+
+The SQLite query implementation did not require a behavior change for this phase; the outstanding gap identified in review was explicit cross-workspace data-isolation coverage. The user reports the resulting tests pass.
+
+### B. R1.4-G — End-to-end/regression test phase waived
+
+R1.4-G was defined as a **test-only verification phase**, not as a new production implementation component. Its proposed coverage was:
+
+- end-to-end LexicalIndexer → SQLite FTS5 search → LexicalRetriever → authoritative EvidenceStore resolution;
+- persistence and update behavior across the complete path;
+- missing/stale authoritative Evidence consistency failures;
+- regression protection for the boundary that derived-index failures do not mutate authoritative Evidence.
+
+The user elected to skip this separate testing phase. Therefore:
+
+- R1.4-G is marked **waived/skipped**, not complete or passed.
+- No claim is made that the complete end-to-end lexical pipeline was independently validated by this gate.
+- The individually implemented R1.4 components and their focused tests remain the basis for proceeding.
+- The missing end-to-end regression coverage is retained as a **known validation risk** for subsequent work.
+
+This waiver changes the work order; it does not change the underlying architecture or retroactively satisfy the original R1.4-G test criteria.
+
+### C. Updated roadmap and next step
+
+- **R1.4-A through R1.4-F:** complete.
+- **R1.4-G:** waived by explicit project decision; end-to-end regression validation remains unverified.
+- **R1.5:** next — implement dense/lexical candidate fusion using rank-based Reciprocal Rank Fusion (RRF). Do not compare raw dense and lexical score magnitudes.
+- **R1.6:** retrieval evaluation remains planned; establish a reproducible quality baseline before reranking.
+- **R1.7:** narrow runtime retrieval integration boundary remains planned.
+
+The R1.4-G waiver does **not** authorize runtime-graph integration, retrieval-trigger policy, Context Builder implementation, reranking, or chunk deduplication ahead of their planned phases. The active runtime graph remains unchanged.

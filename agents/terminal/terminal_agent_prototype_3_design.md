@@ -497,8 +497,7 @@ Check deterministic constraints / budgets
  ↓
 Execute through the existing runtime
  ↓
-Record ActionAttempt + observation/artifact/result ↓
-Process and retain evidence
+Record ActionAttempt + observation/artifact/result ↓Process and retain evidence
  ↓
 Update Investigation State and question progress
  ↓
@@ -997,8 +996,7 @@ Improvement Candidate
 Evaluation
  ↓
 Agent Knowledge ↓
-Future behavior
-```
+Future behavior```
 
 Self-improvement should preferably not block the main task unnecessarily.
 
@@ -1497,8 +1495,7 @@ Represents how the main agent handled a critic recommendation.
 Minimum conceptual fields:
 - advice identifier and recommendation;
 - uncertainty or caveat;
-- related question identifier;
-- disposition;
+- related question identifier;- disposition;
 - rationale for the disposition;
 - subsequent ActionAttempt reference, where applicable.
 
@@ -1997,7 +1994,6 @@ Exact identifiers, filenames, symbols, error messages, and command output often 
 Therefore R1 should measure both signals rather than prematurely committing the entire system to a single retrieval mechanism.
 
 ---
-
 # 38. Candidate R1 Technology
 
 The current technology candidates are:
@@ -2497,8 +2493,7 @@ Target flow:
 
 ```text
 Information Need
-       ↓
-Retrieve
+       ↓Retrieve
        ↓
 Evidence
        ↓
@@ -2998,7 +2993,6 @@ Initial technology experiment:
 A retained EvidenceRecord can deterministically produce a SearchDocument and a valid embedding through the abstraction.
 
 ---
-
 ## R1.3 — Dense Semantic Retrieval
 
 **Goal:** Prove semantic retrieval independently.
@@ -3497,8 +3491,7 @@ EvidenceRecord
       ↓
 SearchDocumentBuilder
       ↓
-SearchDocument
-      ↓
+SearchDocument      ↓
 Qwen3EmbeddingProvider
       ↓
 Embedded representation
@@ -3997,8 +3990,7 @@ The lifecycle review identified these integration concerns. They are recorded as
 2. `process_tool_result()` emits EvidenceRecords but does not itself persist them; the caller owns that write.
 3. In the standalone runner, local recent-action summaries are not copied into the state key consumed by the decision context builder. Observations still carry some action details, so this is a missing structured context section rather than total absence of history.
 4. Existing `ToolResultRecord` and `ObservationRecord` do not together constitute a complete ActionAttempt ledger: the action signature cannot reconstruct original arguments or decision rationale.
-5. Duplicate-action prevention is useful but relies partly on text markers and retry wording; it does not itself establish investigation progress or guarantee convergence.
-6. Critic advice has no explicit followed/rejected/deferred/already-addressed disposition linked to a subsequent action.
+5. Duplicate-action prevention is useful but relies partly on text markers and retry wording; it does not itself establish investigation progress or guarantee convergence.6. Critic advice has no explicit followed/rejected/deferred/already-addressed disposition linked to a subsequent action.
 7. The graph critic node leaves the top-level critic response counter unchanged. This is a confirmed accounting defect in the inspected path; whether it explains a specific historical run's zero count remains unproven.
 8. The inspected standalone and graph loops do not enforce an overall decision budget. Counting decisions is not the same as bounding them.
 9. The inspected graph compilation does not pass the locally defined `MemorySaver`; this module therefore does not wire that checkpointer into the active graph. External checkpointing, if any, is outside this finding.
@@ -4498,7 +4490,6 @@ The branch now contains the DenseIndexer orchestration implementation:
 - `agents/terminal/retrieval/dense_indexer.py`
 - `agents/terminal/retrieval/test_dense_indexer.py`
 - Public exports from `agents/terminal/retrieval/__init__.py`
-
 ### A. Implemented behavior
 
 `DenseIndexer.index_evidence()` accepts a list of authoritative `EvidenceRecord` objects plus the task `thread_id` and `workspace_root`.
@@ -4998,7 +4989,6 @@ R1.4-B must not implement the persistent index, LexicalIndexer, LexicalRetriever
 ### C. Repository facts relevant to backend selection
 
 The existing authoritative store is implemented in `agents/terminal/evidence/sqlite_store.py` using Python's standard-library `sqlite3`. It creates a workspace-scoped SQLite database, uses parameterized SQL for values, and stores authoritative EvidenceRecords separately from derived retrieval indexes.
-
 The repository's `requirements.txt` does not declare a separate SQLite driver or an FTS5 package. That does **not** establish whether the actual Python/SQLite runtime has FTS5 enabled. FTS5 availability must be checked in the exact Python interpreter/environment used by the project, for example by attempting to create a temporary FTS5 virtual table and recording `sqlite3.sqlite_version` and the result. Do not infer FTS5 support from the Python version or from the presence of `sqlite3`.
 
 SQLite FTS5 remains a candidate, not a locked backend. If FTS5 is available, verify its tokenizer and query semantics against the tests below before committing to it. If it is unavailable, assess a viable local BM25 implementation without changing the EvidenceStore authority boundary.
@@ -5154,87 +5144,6 @@ The focused tests establish that the normalizer and query encoder work with the 
 The active runtime graph remains unchanged. Lexical indexing and retrieval are not automatically invoked by whole-agent execution. R1.7 remains the planned narrow integration boundary.
 
 
-## 84.15 Current R1 Roadmap Reconciliation and Next Work Order
-
-**Status:** Current authoritative roadmap snapshot — December 7, 2026.
-
-This section reconciles the R1.4-C completion record with the original R1.4 scope and the formal subphase sequence in Section 84.11. It supersedes the earlier shorthand in Section 84.14 that described R1.5 as the immediate next implementation phase.
-
-### A. What R1.4-C completed — and what it did not
-
-R1.4-C completed the persistent workspace-scoped SQLite FTS5/BM25 **index adapter**. It established the storage, upsert, query, filtering, and score/rank behavior of the `LexicalIndex` boundary.
-
-That is not the same as completing R1.4 lexical retrieval. The adapter accepts derived `SearchDocument` rows and returns lightweight `LexicalSearchHit` identifiers/ranking metadata. It does not itself:
-
-- orchestrate the projection/indexing of retained Evidence into the lexical index;
-- resolve lexical hits against the authoritative EvidenceStore;
-- construct validated `RetrievedEvidence` / `EvidenceRetrievalResult` outputs;
-- establish the complete end-to-end lexical pipeline.
-
-Therefore, **R1.4 as a whole is still in progress**. The R1.4 exit condition remains the one defined in the roadmap: exact and lexical-heavy Terminal Agent queries can retrieve relevant authoritative Evidence reliably.
-
-### B. Correct R1.4 work order
-
-The subphase sequence already defined in Section 84.11 is the governing implementation plan. The remaining work is not a new architecture phase; it is the completion of the planned R1.4-D through R1.4-G steps.
-
-| Subphase | Status | Responsibility / completion gate |
-|---|---|---|
-| **R1.4-A — Lexical contracts** | **Complete** | Lightweight `LexicalSearchHit` and provider-agnostic `LexicalIndex` contract; index hits remain separate from authoritative Evidence resolution. |
-| **R1.4-B — Lexical text/query behavior** | **Complete** | Code-oriented normalization, safe FTS5 query encoding, documented OR semantics, and higher-is-better public score convention. |
-| **R1.4-C — Persistent lexical index** | **Complete** | Workspace-scoped SQLite FTS5/BM25 adapter, resolver/factory, transactional replacement, query filters, and public score/rank mapping. |
-| **R1.4-D — LexicalIndexer** | **Next** | Orchestrate indexing of the existing SearchDocument projection into the LexicalIndex. Reuse the established SearchDocument and workspace-scoped storage boundaries; do not mutate authoritative Evidence. Exit when SearchDocuments can be inserted and updated reliably. |
-| **R1.4-E — LexicalRetriever** | **Pending** | Query the LexicalIndex, resolve each hit through the injected EvidenceStore using `(thread_id, evidence_id)`, validate identity and authoritative metadata, and return `RetrievedEvidence` while preserving lexical rank/score/order. |
-| **R1.4-F — Scope/filter verification** | **Pending verification gate** | Verify thread and workspace isolation plus all-requested-resource (AND) and exact-tool filtering before limit. R1.4-C already implements these backend mechanisms; avoid duplicating implementation. Confirm the combined behavior and explicit workspace-isolation coverage at the lexical path boundary. |
-| **R1.4-G — Pipeline/regression tests** | **Pending** | Validate indexing → lexical search → authoritative Evidence resolution, including persistence, updates, missing/stale Evidence consistency failures, and the guarantee that index failures do not mutate authoritative Evidence. |
-
-### C. Immediate implementation target — R1.4-D
-
-Start with repository inspection and contract alignment before patching:
-
-1. Inspect the current `DenseIndexer`, `SearchDocumentBuilder`, `LexicalIndex` protocol, `SQLiteFTS5LexicalIndex`, and their focused tests.
-2. Compare the existing dense indexing orchestration with the responsibilities in R1.4-D. Reuse its established patterns where they fit, without coupling the lexical path to embeddings or LanceDB.
-3. Decide the narrow LexicalIndexer input boundary against the actual current models: it must index derived SearchDocuments through `LexicalIndex.upsert`, while leaving EvidenceStore ownership and SearchDocument construction responsibilities explicit.
-4. Define its result/error behavior and validation for workspace/thread consistency and duplicate document identities.
-5. Add focused tests for batch upsert, replacement/update behavior, empty input, invalid scope/documents, and failure propagation.
-6. Keep the SQLite adapter focused on indexing/searching derived documents; do not move EvidenceStore lookup, RRF, or runtime orchestration into it.
-
-R1.4-D should not silently expand into automatic indexing from the active runtime graph. The current runtime retention path remains separate; runtime retrieval integration remains R1.7.
-
-### D. What follows R1.4
-
-The correct dependency order is:
-
-```text
-R1.4-D LexicalIndexer
-        ↓
-R1.4-E LexicalRetriever
-        ↓
-R1.4-F Scope/filter verification
-        ↓
-R1.4-G End-to-end pipeline/regression tests
-        ↓
-R1.4 exit condition demonstrated
-        ↓
-R1.5 Dense + lexical Candidate Fusion (RRF)
-        ↓
-R1.6 Retrieval Evaluation & Failure Analysis
-        ↓
-R1.7 Narrow retrieval integration boundary
-```
-
-R1.5 should begin only when both dense and lexical candidate generators can produce validated, thread/workspace-scoped candidates and the R1.4-G pipeline gate passes. RRF then merges candidates by rank; it must not compare raw dense and lexical score magnitudes.
-
-R1.6 measures the fused baseline before any R2 reranking is considered. R1.7 exposes the validated retrieval capability through the narrow agent-facing contract; it does not, by itself, define the final retrieval trigger policy or implement the Context Builder.
-
-### E. Historical roadmap snapshots
-
-Earlier sections such as the initial P3-2 retrieval roadmap and the pre-implementation R1 status tables are retained as historical design snapshots. They are not additional work orders and must not override the current subphase sequence in Section 84.11 or this status reconciliation.
-
-The accepted Investigation State / Decision Continuity architecture remains a separate workstream whose implementation has not started. This reconciliation does not silently move it into R1.4 or change its accepted domain boundaries.
-
-The active runtime graph and the deferred output/presentation layer remain unchanged by this roadmap correction.
-
-
 ## 84.14 R1.4-C Implementation Review and Completion
 
 This section records the R1.4-C implementation review and supersedes the R1.4-C “next” status in Section 84.13. The review is limited to the lexical-index boundary; it does not claim that lexical indexing is wired into the active runtime graph.
@@ -5322,3 +5231,83 @@ The active runtime graph remains unchanged. The EvidenceStore is still the autho
 - **R1.5:** follows completion of R1.4-G — dense/lexical candidate fusion using rank-based reciprocal-rank fusion.
 
 No runtime architecture change is required for R1.4-C. The next work should build on the existing `LexicalIndex` contract rather than expanding the SQLite adapter into an EvidenceStore client or runtime orchestrator.
+
+## 84.15 Current R1 Roadmap Reconciliation and Next Work Order
+
+**Status:** Current authoritative roadmap snapshot — December 7, 2026.
+
+This section reconciles the R1.4-C completion record with the original R1.4 scope and the formal subphase sequence in Section 84.11. It supersedes the earlier shorthand in Section 84.14 that described R1.5 as the immediate next implementation phase.
+
+### A. What R1.4-C completed — and what it did not
+
+R1.4-C completed the persistent workspace-scoped SQLite FTS5/BM25 **index adapter**. It established the storage, upsert, query, filtering, and score/rank behavior of the `LexicalIndex` boundary.
+
+That is not the same as completing R1.4 lexical retrieval. The adapter accepts derived `SearchDocument` rows and returns lightweight `LexicalSearchHit` identifiers/ranking metadata. It does not itself:
+
+- orchestrate the projection/indexing of retained Evidence into the lexical index;
+- resolve lexical hits against the authoritative EvidenceStore;
+- construct validated `RetrievedEvidence` / `EvidenceRetrievalResult` outputs;
+- establish the complete end-to-end lexical pipeline.
+
+Therefore, **R1.4 as a whole is still in progress**. The R1.4 exit condition remains the one defined in the roadmap: exact and lexical-heavy Terminal Agent queries can retrieve relevant authoritative Evidence reliably.
+
+### B. Correct R1.4 work order
+
+The subphase sequence already defined in Section 84.11 is the governing implementation plan. The remaining work is not a new architecture phase; it is the completion of the planned R1.4-D through R1.4-G steps.
+
+| Subphase | Status | Responsibility / completion gate |
+|---|---|---|
+| **R1.4-A — Lexical contracts** | **Complete** | Lightweight `LexicalSearchHit` and provider-agnostic `LexicalIndex` contract; index hits remain separate from authoritative Evidence resolution. |
+| **R1.4-B — Lexical text/query behavior** | **Complete** | Code-oriented normalization, safe FTS5 query encoding, documented OR semantics, and higher-is-better public score convention. |
+| **R1.4-C — Persistent lexical index** | **Complete** | Workspace-scoped SQLite FTS5/BM25 adapter, resolver/factory, transactional replacement, query filters, and public score/rank mapping. |
+| **R1.4-D — LexicalIndexer** | **Next** | Orchestrate indexing of the existing SearchDocument projection into the LexicalIndex. Reuse the established SearchDocument and workspace-scoped storage boundaries; do not mutate authoritative Evidence. Exit when SearchDocuments can be inserted and updated reliably. |
+| **R1.4-E — LexicalRetriever** | **Pending** | Query the LexicalIndex, resolve each hit through the injected EvidenceStore using `(thread_id, evidence_id)`, validate identity and authoritative metadata, and return `RetrievedEvidence` while preserving lexical rank/score/order. |
+| **R1.4-F — Scope/filter verification** | **Pending verification gate** | Verify thread and workspace isolation plus all-requested-resource (AND) and exact-tool filtering before limit. R1.4-C already implements these backend mechanisms; avoid duplicating implementation. Confirm the combined behavior and explicit workspace-isolation coverage at the lexical path boundary. |
+| **R1.4-G — Pipeline/regression tests** | **Pending** | Validate indexing → lexical search → authoritative Evidence resolution, including persistence, updates, missing/stale Evidence consistency failures, and the guarantee that index failures do not mutate authoritative Evidence. |
+
+### C. Immediate implementation target — R1.4-D
+
+Start with repository inspection and contract alignment before patching:
+
+1. Inspect the current `DenseIndexer`, `SearchDocumentBuilder`, `LexicalIndex` protocol, `SQLiteFTS5LexicalIndex`, and their focused tests.
+2. Compare the existing dense indexing orchestration with the responsibilities in R1.4-D. Reuse its established patterns where they fit, without coupling the lexical path to embeddings or LanceDB.
+3. Decide the narrow LexicalIndexer input boundary against the actual current models: it must index derived SearchDocuments through `LexicalIndex.upsert`, while leaving EvidenceStore ownership and SearchDocument construction responsibilities explicit.
+4. Define its result/error behavior and validation for workspace/thread consistency and duplicate document identities.
+5. Add focused tests for batch upsert, replacement/update behavior, empty input, invalid scope/documents, and failure propagation.
+6. Keep the SQLite adapter focused on indexing/searching derived documents; do not move EvidenceStore lookup, RRF, or runtime orchestration into it.
+
+R1.4-D should not silently expand into automatic indexing from the active runtime graph. The current runtime retention path remains separate; runtime retrieval integration remains R1.7.
+
+### D. What follows R1.4
+
+The correct dependency order is:
+
+```text
+R1.4-D LexicalIndexer
+        ↓
+R1.4-E LexicalRetriever
+        ↓
+R1.4-F Scope/filter verification
+        ↓
+R1.4-G End-to-end pipeline/regression tests
+        ↓
+R1.4 exit condition demonstrated
+        ↓
+R1.5 Dense + lexical Candidate Fusion (RRF)
+        ↓
+R1.6 Retrieval Evaluation & Failure Analysis
+        ↓
+R1.7 Narrow retrieval integration boundary
+```
+
+R1.5 should begin only when both dense and lexical candidate generators can produce validated, thread/workspace-scoped candidates and the R1.4-G pipeline gate passes. RRF then merges candidates by rank; it must not compare raw dense and lexical score magnitudes.
+
+R1.6 measures the fused baseline before any R2 reranking is considered. R1.7 exposes the validated retrieval capability through the narrow agent-facing contract; it does not, by itself, define the final retrieval trigger policy or implement the Context Builder.
+
+### E. Historical roadmap snapshots
+
+Earlier sections such as the initial P3-2 retrieval roadmap and the pre-implementation R1 status tables are retained as historical design snapshots. They are not additional work orders and must not override the current subphase sequence in Section 84.11 or this status reconciliation.
+
+The accepted Investigation State / Decision Continuity architecture remains a separate workstream whose implementation has not started. This reconciliation does not silently move it into R1.4 or change its accepted domain boundaries.
+
+The active runtime graph and the deferred output/presentation layer remain unchanged by this roadmap correction.

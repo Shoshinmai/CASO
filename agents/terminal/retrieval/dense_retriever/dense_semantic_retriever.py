@@ -6,7 +6,13 @@ from typing import Callable
 
 from agents.terminal.evidence.models import EvidenceRecord, EvidenceRetrievalQuery
 from agents.terminal.evidence.store import EvidenceStore
-from agents.terminal.retrieval.dense_retriever.dense_lancedb import get_workspace_dense_index
+from agents.terminal.retrieval.dense_retriever.dense_lancedb import (
+    get_workspace_dense_index,
+)
+from agents.terminal.retrieval.error import (
+    DenseSemanticRetrieverError,
+    EvidenceIndexConsistencyError,
+)
 
 from ..contracts import DenseIndex, EmbeddingProvider
 from ..models import (
@@ -14,15 +20,6 @@ from ..models import (
     EvidenceRetrievalResult,
     RetrievedEvidence,
 )
-
-
-class DenseSemanticRetrieverError(RuntimeError):
-    """Raised when dense semantic retrieval cannot be completed."""
-
-
-class EvidenceIndexConsistencyError(DenseSemanticRetrieverError):
-    """Raised when a dense-index hit cannot be reconciled with EvidenceStore."""
-
 
 DenseIndexFactory = Callable[..., DenseIndex]
 
@@ -54,9 +51,7 @@ class DenseSemanticRetriever:
         )
 
         resolved_dimension = (
-            vector_dimension
-            if vector_dimension is not None
-            else provider_dimension
+            vector_dimension if vector_dimension is not None else provider_dimension
         )
 
         if (
@@ -69,10 +64,7 @@ class DenseSemanticRetriever:
                 "or through embedding_provider.dimension."
             )
 
-        if (
-            provider_dimension is not None
-            and provider_dimension != resolved_dimension
-        ):
+        if provider_dimension is not None and provider_dimension != resolved_dimension:
             raise ValueError(
                 "Embedding provider dimension does not match "
                 "DenseSemanticRetriever vector_dimension."
@@ -82,9 +74,7 @@ class DenseSemanticRetriever:
         self.evidence_store = evidence_store
         self.workspace_root = workspace_root
         self.vector_dimension = resolved_dimension
-        self.dense_index_factory = (
-            dense_index_factory or get_workspace_dense_index
-        )
+        self.dense_index_factory = dense_index_factory or get_workspace_dense_index
 
     async def retrieve(
         self,
@@ -97,9 +87,7 @@ class DenseSemanticRetriever:
             query=query,
         )
 
-        vectors = await self.embedding_provider.embed_queries(
-            [query.query]
-        )
+        vectors = await self.embedding_provider.embed_queries([query.query])
 
         query_vector = self._validate_query_vector(vectors)
 
@@ -193,9 +181,7 @@ class DenseSemanticRetriever:
 
         for index, ref in enumerate(query.resource_refs):
             if not isinstance(ref, str) or not ref.strip():
-                raise ValueError(
-                    f"resource_refs[{index}] cannot be empty."
-                )
+                raise ValueError(f"resource_refs[{index}] cannot be empty.")
 
         if query.tool_name is not None and not query.tool_name.strip():
             raise ValueError("tool_name cannot be empty.")
@@ -223,10 +209,7 @@ class DenseSemanticRetriever:
             )
 
         for index, value in enumerate(vector):
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-            ):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise DenseSemanticRetrieverError(
                     f"Query vector value at index {index} is not numeric."
                 )
@@ -245,10 +228,7 @@ class DenseSemanticRetriever:
         query: EvidenceRetrievalQuery,
         hit: DenseSearchHit,
     ) -> None:
-        if not all(
-            ref in evidence.resource_refs
-            for ref in query.resource_refs
-        ):
+        if not all(ref in evidence.resource_refs for ref in query.resource_refs):
             raise EvidenceIndexConsistencyError(
                 "Dense index returned evidence that does not satisfy "
                 f"the requested resource_refs: {hit.evidence_id!r}."

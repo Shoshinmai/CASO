@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+from agents.terminal.evidence.models import (
+    EvidenceRecord,
+    EvidenceRetrievalQuery,
+)
+from agents.terminal.evidence.store import EvidenceStore
+
+from ..contracts import LexicalIndex
+from ..error import EvidenceIndexConsistencyError, LexicalRetrieverError
+from ..models import (
+    EvidenceRetrievalResult,
+    LexicalSearchHit,
+    RetrievedEvidence,
+)
+from .lexical_sqlite import get_workspace_lexical_index
+
+LexicalIndexFactory = Callable[..., LexicalIndex]
+
+
+class LexicalRetriever:
+    """
+    Retrieves lexically relevant, authoritative EvidenceRecords.
+
+    LexicalIndex supplies ranked document hits. EvidenceStore remains
+    authoritative and resolves each hit into its EvidenceRecord.
+
+    This class does not:
+    - generate embeddings;
+    - build or mutate SearchDocuments;
+    - perform reciprocal-rank fusion;
+    - deduplicate multiple chunk hits;
+    - decide when retrieval should run.
+    """
+
+    def __init__(
+        self,
+        *,
+        evidence_store: EvidenceStore,
+        workspace_root: str | Path,
+        lexical_index_factory: LexicalIndexFactory | None = None,
+    ) -> None:
+        if workspace_root is None or not str(workspace_root).strip():
+            raise ValueError("workspace_root cannot be empty.")
+
+        self.evidence_store = evidence_store
+        self.workspace_root = workspace_root
+        self.lexical_index_factory = (
+            lexical_index_factory or get_workspace_lexical_index
+        )
+
+    async def retrieve(
+        self,
+        *,
+        thread_id: str,
+        query: EvidenceRetrievalQuery,
+    ) -> EvidenceRetrievalResult:
+        self._validate_query(
+            thread_id=thread_id,
+            query=query,
+        )
+
+        lexical_index = self.lexical_index_factory(
+            self.workspace_root,
+        )
+
+        hits = await lexical_index.search(
+            thread_id=thread_id,
+            query=query.query,
+            limit=query.limit,
+            resource_refs=query.resource_refs,
+            tool_name=query.tool_name,
+        )
+
+        if not hits:
+            return EvidenceRetrievalResult(
+                query=query,
+                results=[],
+                total_candidates=0,
+            )
+
+        resolved_records: dict[str, EvidenceRecord] = {}
+        results: list[RetrievedEvidence] = []
+
+        for hit in hits:
+            if not isinstance(hit, LexicalSearchHit):
+                raise LexicalRetrieverError(
+                    "LexicalIndex returned an invalid search-hit type."
+                )
+
+            evidence = resolved_records.get(hit.evidence_id)
+
+            if evidence is None:
+                evidence = await self.evidence_store.get(
+                    thread_id,
+                    hit.evidence_id,
+                )
+
+                if evidence is None:
+                    raise EvidenceIndexConsistencyError(
+                        "Lexical index returned evidence_id "
+                        f"{hit.evidence_id!r}, but no authoritative "
+                        "EvidenceRecord exists for that thread."
+                    )
+
+                if evidence.evidence_id != hit.evidence_id:
+                    raise EvidenceIndexConsistencyError(
+                        "EvidenceStore returned an EvidenceRecord whose "
+                        "evidence_id does not match the lexical-index hit."
+                    )
+
+                self._validate_authoritative_filters(
+                    evidence=evidence,
+                    query=query,
+                    hit=hit,
+                )
+
+                resolved_records[hit.evidence_id] = evidence
+
+            results.append(
+                RetrievedEvidence(
+                    evidence=evidence,
+                    score=hit.score,
+                    rank=hit.rank,
+                    source="lexical",
+                )
+            )
+
+        return EvidenceRetrievalResult(
+            query=query,
+            results=results,
+            total_candidates=len(hits),
+        )
+
+    @staticmethod
+    def _validate_query(
+        *,
+        thread_id: str,
+        query: EvidenceRetrievalQuery,
+    ) -> None:
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            raise ValueError("thread_id cannot be empty.")
+
+        if not isinstance(query, EvidenceRetrievalQuery):
+            raise TypeError("query must be an EvidenceRetrievalQuery.")
+
+        if not query.query.strip():
+            raise ValueError("query cannot be empty.")
+
+        for index, ref in enumerate(query.resource_refs):
+            if not isinstance(ref, str) or not ref.strip():
+                raise ValueError(f"resource_refs[{index}] cannot be empty.")
+
+        if query.tool_name is not None and not query.tool_name.strip():
+            raise ValueError("tool_name cannot be empty.")
+
+    @staticmethod
+    def _validate_authoritative_filters(
+        *,
+        evidence: EvidenceRecord,
+        query: EvidenceRetrievalQuery,
+        hit: LexicalSearchHit,
+    ) -> None:
+        if not all(ref in evidence.resource_refs for ref in query.resource_refs):
+            raise EvidenceIndexConsistencyError(
+                "Lexical index returned evidence that does not satisfy "
+                f"the requested resource_refs: {hit.evidence_id!r}."
+            )
+
+        if (
+            query.tool_name is not None
+            and evidence.provenance.tool_name != query.tool_name
+        ):
+            raise EvidenceIndexConsistencyError(
+                "Lexical index returned evidence that does not satisfy "
+                f"the requested tool_name: {hit.evidence_id!r}."
+            )

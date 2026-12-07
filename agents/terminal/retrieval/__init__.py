@@ -50,6 +50,15 @@ from agents.terminal.retrieval.lexical_retriever.lexical_indexer import (
     LexicalIndexerError,
     LexicalIndexingResult,
 )
+from agents.terminal.retrieval.error import (
+    DenseSemanticRetrieverError,
+    EvidenceIndexConsistencyError,
+    RetrievalError,
+)
+from agents.terminal.retrieval.lexical_retriever.lexical_retriever import (
+    LexicalRetriever,
+    LexicalRetrieverError,
+)
 
 __all__ = [
     "DenseIndex",
@@ -83,7 +92,10 @@ __all__ = [
     "SQLiteLexicalIndexConfig",
     "get_workspace_lexical_index",
     "resolve_workspace_lexical_db_path",
+    "RetrievalError",
     "LexicalIndexer",
     "LexicalIndexerError",
     "LexicalIndexingResult",
+    "LexicalRetriever",
+    "LexicalRetrieverError",
 ]

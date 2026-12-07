@@ -1,8 +1,8 @@
 import pytest
 
-import agents.terminal.retrieval.dense_lancedb as lancedb_module
+import agents.terminal.retrieval.dense_retriever.dense_lancedb as lancedb_module
 
-from agents.terminal.retrieval.dense_lancedb import (
+from agents.terminal.retrieval.dense_retriever.dense_lancedb import (
     LanceDBConfig,
     LanceDBDenseIndex,
     get_workspace_dense_index,

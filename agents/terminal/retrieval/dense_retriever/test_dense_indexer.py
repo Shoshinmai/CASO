@@ -1,4 +1,3 @@
-
 import pytest
 
 from agents.terminal.evidence.models import (
@@ -6,7 +5,7 @@ from agents.terminal.evidence.models import (
     EvidenceRecord,
     EvidenceSourceType,
 )
-from agents.terminal.retrieval.dense_indexer import (
+from agents.terminal.retrieval.dense_retriever.dense_indexer import (
     DenseIndexer,
     DenseIndexerError,
 )
@@ -86,14 +85,8 @@ def make_indexer(*, vectors=None, factory=None):
     factory_calls = []
 
     def dense_index_factory(workspace_root, *, vector_dimension):
-        factory_calls.append(
-            (workspace_root, vector_dimension)
-        )
-        return (
-            factory(dense_index)
-            if factory is not None
-            else dense_index
-        )
+        factory_calls.append((workspace_root, vector_dimension))
+        return factory(dense_index) if factory is not None else dense_index
 
     indexer = DenseIndexer(
         document_builder=FakeDocumentBuilder(),

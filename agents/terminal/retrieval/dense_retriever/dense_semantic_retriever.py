@@ -6,10 +6,10 @@ from typing import Callable
 
 from agents.terminal.evidence.models import EvidenceRecord, EvidenceRetrievalQuery
 from agents.terminal.evidence.store import EvidenceStore
-from agents.terminal.retrieval.dense_lancedb import get_workspace_dense_index
+from agents.terminal.retrieval.dense_retriever.dense_lancedb import get_workspace_dense_index
 
-from .contracts import DenseIndex, EmbeddingProvider
-from .models import (
+from ..contracts import DenseIndex, EmbeddingProvider
+from ..models import (
     DenseSearchHit,
     EvidenceRetrievalResult,
     RetrievedEvidence,

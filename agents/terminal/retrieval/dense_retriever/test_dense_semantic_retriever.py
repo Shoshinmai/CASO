@@ -6,7 +6,7 @@ from agents.terminal.evidence.models import (
     EvidenceRetrievalQuery,
     EvidenceSourceType,
 )
-from agents.terminal.retrieval.dense_semantic_retriever import (
+from agents.terminal.retrieval.dense_retriever.dense_semantic_retriever import (
     DenseSemanticRetriever,
     EvidenceIndexConsistencyError,
 )

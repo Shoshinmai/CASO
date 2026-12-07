@@ -5,7 +5,7 @@ from agents.terminal.retrieval.contracts import (
     LexicalIndex,
     SearchDocumentBuilder,
 )
-from agents.terminal.retrieval.embedding import (
+from agents.terminal.retrieval.dense_retriever.embedding import (
     EmbeddingProviderError,
     Qwen3EmbeddingConfig,
     Qwen3EmbeddingProvider,
@@ -21,33 +21,39 @@ from agents.terminal.retrieval.models import (
 from agents.terminal.retrieval.search_document import (
     DeterministicSearchDocumentBuilder,
 )
-from agents.terminal.retrieval.dense_lancedb import (
+from agents.terminal.retrieval.dense_retriever.dense_lancedb import (
     DenseIndexError,
     LanceDBConfig,
     LanceDBDenseIndex,
     get_workspace_dense_index,
     resolve_workspace_lancedb_db_path,
 )
-from agents.terminal.retrieval.dense_indexer import (
+from agents.terminal.retrieval.dense_retriever.dense_indexer import (
     DenseIndexer,
     DenseIndexerError,
     DenseIndexingResult,
 )
-from agents.terminal.retrieval.lexical_sqlite import (
+from agents.terminal.retrieval.lexical_retriever.lexical_sqlite import (
     LexicalIndexError,
     SQLiteFTS5LexicalIndex,
     SQLiteLexicalIndexConfig,
     get_workspace_lexical_index,
     resolve_workspace_lexical_db_path,
 )
-from agents.terminal.retrieval.dense_semantic_retriever import (
+from agents.terminal.retrieval.dense_retriever.dense_semantic_retriever import (
     DenseSemanticRetriever,
     DenseSemanticRetrieverError,
     EvidenceIndexConsistencyError,
 )
+from agents.terminal.retrieval.lexical_retriever.lexical_indexer import (
+    LexicalIndexer,
+    LexicalIndexerError,
+    LexicalIndexingResult,
+)
 
 __all__ = [
     "DenseIndex",
+    "DenseIndexError",
     "DenseSearchHit",
     "LexicalSearchHit",
     "EmbeddingProvider",
@@ -62,7 +68,6 @@ __all__ = [
     "SearchDocument",
     "SearchDocumentBuilder",
     "DeterministicSearchDocumentBuilder",
-    "DenseIndexError",
     "LanceDBConfig",
     "LanceDBDenseIndex",
     "get_workspace_dense_index",
@@ -78,4 +83,7 @@ __all__ = [
     "SQLiteLexicalIndexConfig",
     "get_workspace_lexical_index",
     "resolve_workspace_lexical_db_path",
+    "LexicalIndexer",
+    "LexicalIndexerError",
+    "LexicalIndexingResult",
 ]

@@ -1,4 +1,4 @@
-from agents.terminal.retrieval.dense_lancedb import (
+from agents.terminal.retrieval.dense_retriever.dense_lancedb import (
     LanceDBConfig,
     LanceDBDenseIndex,
 )

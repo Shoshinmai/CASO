@@ -2,7 +2,7 @@
 import pytest
 
 import agents.terminal.evidence.sqlite_store as evidence_store_module
-import agents.terminal.retrieval.dense_lancedb as dense_index_module
+import agents.terminal.retrieval.dense_retriever.dense_lancedb as dense_index_module
 
 from agents.terminal.evidence.models import (
     EvidenceProvenance,
@@ -13,11 +13,8 @@ from agents.terminal.evidence.models import (
 from agents.terminal.evidence.sqlite_store import (
     get_workspace_evidence_store,
 )
-from agents.terminal.retrieval.dense_indexer import DenseIndexer
-from agents.terminal.retrieval.dense_lancedb import (
-    get_workspace_dense_index,
-)
-from agents.terminal.retrieval.dense_semantic_retriever import (
+from agents.terminal.retrieval.dense_retriever.dense_indexer import DenseIndexer
+from agents.terminal.retrieval.dense_retriever.dense_semantic_retriever import (
     DenseSemanticRetriever,
 )
 from agents.terminal.retrieval.search_document import (

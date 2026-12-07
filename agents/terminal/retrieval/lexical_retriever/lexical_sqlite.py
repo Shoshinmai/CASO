@@ -15,7 +15,7 @@ from agents.terminal.retrieval.models import (
     LexicalSearchHit,
     SearchDocument,
 )
-from agents.terminal.retrieval.lexical_text import (
+from agents.terminal.retrieval.lexical_retriever.lexical_text import (
     build_fts5_query,
     normalize_lexical_text,
 )

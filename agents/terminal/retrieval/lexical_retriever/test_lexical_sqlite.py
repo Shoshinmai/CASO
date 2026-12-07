@@ -3,9 +3,9 @@ import math
 
 import pytest
 
-import agents.terminal.retrieval.lexical_sqlite as lexical_module
+import agents.terminal.retrieval.lexical_retriever.lexical_sqlite as lexical_module
 
-from agents.terminal.retrieval.lexical_sqlite import (
+from agents.terminal.retrieval.lexical_retriever.lexical_sqlite import (
     SQLiteFTS5LexicalIndex,
     SQLiteLexicalIndexConfig,
     get_workspace_lexical_index,
@@ -80,7 +80,7 @@ async def test_upsert_replaces_existing_document_instead_of_duplicating(
             make_document(
                 "doc-1",
                 "evidence-1",
-                "old_unique_identifier",
+                "obsolete_quasar_xylophone",
             )
         ]
     )
@@ -90,21 +90,31 @@ async def test_upsert_replaces_existing_document_instead_of_duplicating(
             make_document(
                 "doc-1",
                 "evidence-1",
-                "new_unique_identifier",
+                "replacement_nebula_accordion",
             )
         ]
     )
 
     old_hits = await index.search(
         thread_id="thread-a",
-        query="obsoletequasarxylophone",
+        query="obsolete_quasar_xylophone",
         limit=10,
     )
     new_hits = await index.search(
         thread_id="thread-a",
-        query="replacementnebulaaccordion",
+        query="replacement_nebula_accordion",
         limit=10,
     )
+    from agents.terminal.retrieval.lexical_retriever.lexical_text import (
+    normalize_lexical_text,
+    build_fts5_query,
+)
+
+    print("NEW DOCUMENT TEXT:", normalize_lexical_text("replacement_nebula_accordion"))
+    print("NEW QUERY:", build_fts5_query("replacement_nebula_accordion"))
+    print("OLD DOCUMENT TEXT:", normalize_lexical_text("obsolete_quasar_xylophone"))
+    print("OLD QUERY:", build_fts5_query("obsolete_quasar_xylophone"))
+    print("NEW HITS:", new_hits)
 
     assert old_hits == []
     assert len(new_hits) == 1

@@ -7,15 +7,10 @@ from pathlib import Path
 from typing import Callable
 
 from agents.terminal.evidence.models import EvidenceRecord
+from agents.terminal.retrieval.contracts import DenseIndex, EmbeddingProvider, SearchDocumentBuilder
+from agents.terminal.retrieval.models import SearchDocument
 
-from .contracts import (
-    DenseIndex,
-    EmbeddingProvider,
-    SearchDocumentBuilder,
-)
 from .dense_lancedb import get_workspace_dense_index
-from .models import SearchDocument
-
 
 class DenseIndexerError(RuntimeError):
     """Raised when the Evidence-to-dense-index write path fails."""

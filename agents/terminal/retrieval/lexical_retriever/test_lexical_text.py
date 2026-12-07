@@ -1,9 +1,8 @@
-
 import sqlite3
 
 import pytest
 
-from agents.terminal.retrieval.lexical_text import (
+from agents.terminal.retrieval.lexical_retriever.lexical_text import (
     build_fts5_query,
     normalize_lexical_text,
 )
@@ -13,12 +12,10 @@ def search_fts5(documents: list[str], query: str) -> list[int]:
     connection = sqlite3.connect(":memory:")
 
     try:
-        connection.execute(
-            """
+        connection.execute("""
             CREATE VIRTUAL TABLE documents
             USING fts5(text, tokenize='unicode61')
-            """
-        )
+            """)
 
         connection.executemany(
             "INSERT INTO documents(text) VALUES (?)",
@@ -98,10 +95,7 @@ def test_dotted_identifier_is_retrievable_by_components():
 
 def test_error_identifier_and_message_are_retrievable():
     results = search_fts5(
-        [
-            "EvidenceIndexConsistencyError: "
-            "missing authoritative record"
-        ],
+        ["EvidenceIndexConsistencyError: " "missing authoritative record"],
         "authoritative EvidenceIndexConsistencyError",
     )
     print(results)
@@ -116,17 +110,19 @@ def test_error_identifier_and_message_are_retrievable():
         "foo::bar()",
         "--flag=value",
         "OR NOT NEAR",
-        "unmatched \"quote",
+        'unmatched "quote',
         "parentheses ((( test",
         "* wildcard",
     ],
 )
 def test_punctuation_and_operator_like_queries_do_not_break_fts5(query):
     # An empty result is acceptable; parser errors are not.
-    print(search_fts5(
-        ["ordinary technical evidence"],
-        query,
-    ))
+    print(
+        search_fts5(
+            ["ordinary technical evidence"],
+            query,
+        )
+    )
     search_fts5(
         ["ordinary technical evidence"],
         query,

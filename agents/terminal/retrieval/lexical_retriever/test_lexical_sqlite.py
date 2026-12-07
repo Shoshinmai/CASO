@@ -366,3 +366,82 @@ def test_workspace_factory_uses_resolved_lexical_database(
 
     assert isinstance(index, SQLiteFTS5LexicalIndex)
     assert index.path == resolve_workspace_lexical_db_path(workspace)
+
+
+@pytest.mark.asyncio
+async def test_workspace_factory_isolates_index_data(
+    tmp_path,
+    monkeypatch,
+):
+    workspace_a = tmp_path / "workspace-a"
+    workspace_b = tmp_path / "workspace-b"
+    workspace_a.mkdir()
+    workspace_b.mkdir()
+
+    data_root = tmp_path / "caso-data"
+
+    monkeypatch.setattr(
+        lexical_module,
+        "user_data_dir",
+        lambda *_args: str(data_root),
+    )
+
+    index_a = get_workspace_lexical_index(workspace_a)
+    index_b = get_workspace_lexical_index(workspace_b)
+
+    # Different workspaces must resolve to different databases.
+    assert index_a.path != index_b.path
+
+    # Deliberately reuse the same document identity in both workspaces.
+    await index_a.upsert(
+        documents=[
+            make_document(
+                "shared-document",
+                "shared-evidence",
+                "quasar zephyr",
+            )
+        ]
+    )
+
+    await index_b.upsert(
+        documents=[
+            make_document(
+                "shared-document",
+                "shared-evidence",
+                "nebula orion",
+            )
+        ]
+    )
+
+    # Each workspace sees only its own indexed content.
+    hits_a = await index_a.search(
+        thread_id="thread-a",
+        query="quasar zephyr",
+        limit=10,
+    )
+    hits_b = await index_b.search(
+        thread_id="thread-a",
+        query="nebula orion",
+        limit=10,
+    )
+
+    cross_hits_a = await index_a.search(
+        thread_id="thread-a",
+        query="nebula orion",
+        limit=10,
+    )
+    cross_hits_b = await index_b.search(
+        thread_id="thread-a",
+        query="quasar zephyr",
+        limit=10,
+    )
+
+    assert [hit.document_id for hit in hits_a] == [
+        "shared-document"
+    ]
+    assert [hit.document_id for hit in hits_b] == [
+        "shared-document"
+    ]
+
+    assert cross_hits_a == []
+    assert cross_hits_b == []

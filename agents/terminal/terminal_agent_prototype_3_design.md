@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; R1.5 RRF is the next implementation phase.  
+> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; **R1.5-A evidence-level RRF fusion implemented and focused tests user-reported passing**; R1.5-B is next.  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -12,7 +12,7 @@
 
 This document is the living design record for **Terminal Agent Prototype 3**.
 
-### Current project status — December 7, 2026
+### Current project status — December 8, 2026
 
 This summary is the current source of truth for phase status. Earlier implementation logs and status snapshots are retained as historical records of what was known at the time; where an older snapshot conflicts with this summary or the later completion records, the later record takes precedence.
 
@@ -27,13 +27,13 @@ This summary is the current source of truth for phase status. Earlier implementa
 | Active runtime Evidence retention | **Connected** | Successful capability results are retained to SQLite through the shared agentic-loop execution operation. |
 | Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
 | R1.4 lexical/BM25 retrieval | **R1.4-A through R1.4-F complete; R1.4-G waived** | Contracts, normalization/query encoding, persistent SQLite FTS5/BM25 index, LexicalIndexer, Evidence-resolving LexicalRetriever, and scope/filter verification are complete. The separate end-to-end pipeline/regression test phase was explicitly waived; this is not recorded as a passing test gate. See Sections 84.17 and 84.11–84.16 for the historical plan. |
-| R1.5 RRF fusion | **Next** | Proceed after completion of R1.4-A through R1.4-F. R1.4-G was a test-only end-to-end/regression gate and is waived by explicit project decision; retain the unverified end-to-end pipeline as a known risk. |
+| R1.5 RRF fusion | **R1.5-A complete; R1.5-B next** | Evidence-level Reciprocal Rank Fusion is implemented in `retrieval/reciprocal_rank_fusion.py`; focused tests are reported passing by the user. The R1.4-G end-to-end lexical pipeline gate remains waived and is still a known risk. See Section 84.18. |
 | R1.6 retrieval evaluation | **Planned** | Establish a reproducible quality baseline before reranking. |
 | R1.7 retrieval integration boundary | **Planned** | Expose validated retrieval through the agent-facing contract; this is not the final trigger policy or Context Builder. |
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** begin **R1.5 — dense/lexical candidate fusion (RRF)**. R1.4-A through R1.4-F are complete. R1.4-G consisted of end-to-end pipeline/regression tests rather than a new implementation component; it has been explicitly waived at the user's direction and must not be represented as passed. Carry the missing end-to-end validation as a known risk while implementing RRF. Keep the active runtime graph unchanged; R1.7 remains the planned narrow integration boundary.
+**Immediate next step:** proceed with **R1.5-B — the hybrid retrieval orchestrator**. R1.5-A's evidence-level RRF fusion component and focused tests are in the branch; the user reports the tests pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Keep public package exports and broader integration work for R1.5-C, regression/integration validation for R1.5-D, and the active runtime graph unchanged until the planned R1.7 boundary.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -5439,3 +5439,82 @@ This waiver changes the work order; it does not change the underlying architectu
 - **R1.7:** narrow runtime retrieval integration boundary remains planned.
 
 The R1.4-G waiver does **not** authorize runtime-graph integration, retrieval-trigger policy, Context Builder implementation, reranking, or chunk deduplication ahead of their planned phases. The active runtime graph remains unchanged.
+
+
+## 84.18 R1.5-A Evidence-Level Reciprocal Rank Fusion — Implementation Review
+
+**Status:** R1.5-A implementation present; focused tests reported passing by the user — December 8, 2026.
+
+This section records the implementation review of the first R1.5 subphase. It supersedes the earlier statements in Sections 0 and 84.17 that describe R1.5 as wholly pending. It does not claim that the hybrid retrieval pipeline, public package integration, or end-to-end retrieval evaluation is complete.
+
+### A. Branch artifacts inspected
+
+The target branch contains:
+
+- `agents/terminal/retrieval/reciprocal_rank_fusion.py` — the standalone RRF fusion component.
+- `agents/terminal/retrieval/test_reciprocal_rank_fusion.py` — focused tests for the component.
+- `ReciprocalRankFusionError` in `agents/terminal/retrieval/error.py` — the shared retrieval-subsystem error boundary for fusion failures.
+
+The existing `EvidenceRetrievalResult` and `RetrievedEvidence` models are reused. No new retrieval result model or change to the existing model contracts was required.
+
+### B. R1.5-A behavior established by the implementation
+
+The implementation uses **evidence-level identity**: candidates are merged by `evidence_id`, not by `document_id` or `chunk_id`.
+
+Its behavior is:
+
+1. **Rank-only fusion:** for each evidence record, the fused score is the sum of its source contributions, `1 / (k + rank)`, using the default `k=60`. Dense and lexical raw scores are not compared or used in the fusion calculation.
+2. **One contribution per source:** when one evidence record appears in multiple chunk hits from the same source, only its best (lowest) rank from that source contributes. A matching candidate can contribute once from dense and once from lexical.
+3. **Union semantics:** dense-only and lexical-only candidates remain eligible; candidates found by both sources receive both contributions.
+4. **Deterministic ordering:** candidates sort by fused score descending, then best source rank ascending, then `evidence_id` ascending.
+5. **Unified result metadata:** output source is `dense`, `lexical`, or `hybrid`, based on which source lists contained the evidence record. Output ranks are reassigned as contiguous one-based ranks.
+6. **Limit after fusion:** the shared query's limit is applied after the union has been fused and sorted. `total_candidates` records the number of unique evidence IDs before that final limit.
+7. **Consistency checks:** dense and lexical results must carry equal queries. If the same `evidence_id` is associated with conflicting authoritative EvidenceRecords across sources, fusion raises `ReciprocalRankFusionError`.
+8. **Input immutability:** the component constructs output results without mutating the source result objects.
+9. **Validation:** the RRF constant `k` must be a positive integer; booleans and non-integer values are rejected.
+
+The implementation remains a focused, storage-independent component. It does not own indexes, embeddings, EvidenceStore access, query rewriting, chunk construction, retrieval triggering, or runtime orchestration.
+
+### C. Focused test coverage and validation status
+
+The branch contains 14 focused test cases in `test_reciprocal_rank_fusion.py`, covering:
+
+- invalid RRF constants;
+- dense-only and lexical-only candidates;
+- contribution combination for candidates found by both sources;
+- repeated chunk hits collapsed to the best rank once per source;
+- independence from raw dense and lexical score magnitudes;
+- applying the result limit after fusion;
+- unique pre-limit `total_candidates`;
+- contiguous one-based output ranks;
+- deterministic evidence-ID tie-breaking;
+- best-source-rank secondary tie-breaking;
+- rejection of mismatched queries;
+- rejection of conflicting authoritative EvidenceRecords sharing an ID;
+- non-mutation of input results.
+
+The user confirms that **all focused R1.5-A tests pass**. This is recorded as **user-reported validation**. The GitHub source and test files were inspected on the target branch, but pytest was not independently executed through this repository review and no CI run is claimed here.
+
+### D. Integration boundary and deferred work
+
+The current `agents/terminal/retrieval/__init__.py` does not yet export `ReciprocalRankFusion` or `ReciprocalRankFusionError`. This is intentional at this stage: public package exports are reserved for R1.5-C.
+
+R1.5-A does not:
+
+- invoke dense or lexical retrievers;
+- construct or own the hybrid orchestration flow;
+- add package-level public exports;
+- add automatic retrieval to the active runtime graph;
+- perform retrieval evaluation or claim improved Recall@K/Precision@K;
+- add reranking, query rewriting, MMR, multi-hop retrieval, or runtime Context Builder behavior.
+
+The R1.4-G waiver remains in effect. R1.5-A does not close the known gap in end-to-end lexical pipeline validation.
+
+### E. Updated R1.5 work order
+
+- **R1.5-A — Evidence-level RRF fusion:** complete — standalone rank-fusion component, deterministic ordering, consistency checks, and focused tests; tests are reported passing by the user.
+- **R1.5-B — Hybrid retrieval orchestrator:** next — invoke both dense and lexical candidate generators with the same query/scope and pass their validated results to the fusion component. Keep orchestration separate from the RRF algorithm.
+- **R1.5-C — Public exports and integration boundary:** pending — expose the approved public API and wire the hybrid retrieval capability at the retrieval-subsystem boundary. This does not mean runtime-graph integration.
+- **R1.5-D — Regression/integration tests:** pending — validate the combined dense → lexical → fusion path, shared query/scope behavior, failure propagation, and result contract. Preserve the R1.4-G waiver as a distinct known validation gap rather than silently treating it as passed.
+
+After R1.5 is complete, R1.6 remains the retrieval evaluation phase. The R1.7 boundary remains the planned point for narrow integration into the Terminal Agent. **Do not change the active runtime graph as part of R1.5-A.**

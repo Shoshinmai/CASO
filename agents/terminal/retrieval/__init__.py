@@ -54,10 +54,17 @@ from agents.terminal.retrieval.error import (
     DenseSemanticRetrieverError,
     EvidenceIndexConsistencyError,
     RetrievalError,
+    ReciprocalRankFusionError,
 )
 from agents.terminal.retrieval.lexical_retriever.lexical_retriever import (
     LexicalRetriever,
     LexicalRetrieverError,
+)
+from agents.terminal.retrieval.hybrid_retriever import (
+    HybridEvidenceRetriever,
+)
+from agents.terminal.retrieval.reciprocal_rank_fusion import (
+    ReciprocalRankFusion,
 )
 
 __all__ = [
@@ -98,4 +105,7 @@ __all__ = [
     "LexicalIndexingResult",
     "LexicalRetriever",
     "LexicalRetrieverError",
+    "HybridEvidenceRetriever",
+    "ReciprocalRankFusion",
+    "ReciprocalRankFusionError",
 ]

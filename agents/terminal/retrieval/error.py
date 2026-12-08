@@ -14,3 +14,6 @@ class EvidenceIndexConsistencyError(RetrievalError):
 
 class LexicalRetrieverError(RetrievalError):
     """Raised when lexical retrieval cannot be completed."""
+    
+class ReciprocalRankFusionError(RetrievalError):
+    """Raised when retrieval results cannot be safely fused."""

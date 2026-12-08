@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; **R1.5-A RRF, R1.5-B hybrid orchestration, and R1.5-C public exports complete; focused tests and the retrieval suite are user-reported passing**; R1.5-D is next.  
+> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; **R1.5-A RRF, R1.5-B hybrid orchestration, R1.5-C public exports, and R1.5-D composed-pipeline regression tests complete; focused and full retrieval tests user-reported passing**; R1.6 is next.  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -27,13 +27,13 @@ This summary is the current source of truth for phase status. Earlier implementa
 | Active runtime Evidence retention | **Connected** | Successful capability results are retained to SQLite through the shared agentic-loop execution operation. |
 | Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
 | R1.4 lexical/BM25 retrieval | **R1.4-A through R1.4-F complete; R1.4-G waived** | Contracts, normalization/query encoding, persistent SQLite FTS5/BM25 index, LexicalIndexer, Evidence-resolving LexicalRetriever, and scope/filter verification are complete. The separate end-to-end pipeline/regression test phase was explicitly waived; this is not recorded as a passing test gate. See Sections 84.17 and 84.11–84.16 for the historical plan. |
-| R1.5 RRF + hybrid retrieval | **R1.5-A, R1.5-B, and R1.5-C complete; R1.5-D next** | RRF, concurrent hybrid orchestration, and public package exports are present on the target branch. The user reports all tests pass, including the R1.5-C public API tests and retrieval suite. R1.5-D adds combined-path regression/integration coverage. See Sections 84.18–84.20. |
-| R1.6 retrieval evaluation | **Planned** | Establish a reproducible quality baseline before reranking. |
+| R1.5 RRF + hybrid retrieval | **Complete — R1.5-A through R1.5-D** | RRF, concurrent hybrid orchestration, public package exports, and composed dense → lexical → hybrid → RRF regression tests are present on the target branch. The user reports the focused pipeline tests and full retrieval suite pass. See Sections 84.18–84.21. |
+| R1.6 retrieval evaluation | **Next** | Build a labeled Terminal Agent query/evidence evaluation set and measure dense, lexical, and hybrid retrieval quality, scope isolation, latency, redundancy, and failure modes before considering reranking. |
 | R1.7 retrieval integration boundary | **Planned** | Expose validated retrieval through the agent-facing contract; this is not the final trigger policy or Context Builder. |
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** implement **R1.5-D regression/integration tests** for the composed dense → lexical → hybrid-fusion path. R1.5-A, R1.5-B, and R1.5-C are present on the target branch; the user reports all tests pass, including the public API checks and retrieval suite. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Keep the active runtime graph unchanged until the planned R1.7 boundary.
+**Immediate next step:** begin **R1.6 retrieval evaluation**, starting with a reproducible, labeled evaluation set before selecting metrics or comparing dense, lexical, and hybrid results. R1.5-A through R1.5-D are complete; the user reports the focused composed-pipeline tests and full retrieval suite pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Keep the active runtime graph unchanged until the planned R1.7 boundary.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -5510,21 +5510,16 @@ R1.5-A does not:
 
 The R1.4-G waiver remains in effect. R1.5-A does not close the known gap in end-to-end lexical pipeline validation.
 
-### E. Updated R1.5 work order
+### E. R1.5 work order — historical snapshot, superseded by Sections 84.19–84.21
 
-- **R1.5-A — Evidence-level RRF fusion:** complete — standalone rank-fusion component, deterministic ordering, consistency checks, and focused tests; tests are reported passing by the user.
-- **R1.5-B — Hybrid retrieval orchestrator:** next — invoke both dense and lexical candidate generators with the same query/scope and pass their validated results to the fusion component. Keep orchestration separate from the RRF algorithm.
-- **R1.5-C — Public exports and integration boundary:** pending — expose the approved public API and wire the hybrid retrieval capability at the retrieval-subsystem boundary. This does not mean runtime-graph integration.
-- **R1.5-D — Regression/integration tests:** pending — validate the combined dense → lexical → fusion path, shared query/scope behavior, failure propagation, and result contract. Preserve the R1.4-G waiver as a distinct known validation gap rather than silently treating it as passed.
-
-After R1.5 is complete, R1.6 remains the retrieval evaluation phase. The R1.7 boundary remains the planned point for narrow integration into the Terminal Agent. **Do not change the active runtime graph as part of R1.5-A.**
+At the time this implementation review was first written, R1.5-A was complete and R1.5-B through R1.5-D were pending. The subsequent completion records in Sections 84.19–84.21 supersede that earlier sequencing snapshot. The enduring boundary remains: R1.5 does not integrate retrieval into the active runtime graph; R1.7 is the planned narrow agent-facing integration phase.
 
 
 ## 84.19 R1.5-B Local Validation and Branch Synchronization Status
 
-**Status:** R1.5-B focused tests reported passing in the user's local checkout; target-branch synchronization and implementation review pending — December 8, 2026.
+**Status:** R1.5-B complete; target-branch synchronization gap closed — December 8, 2026.
 
-This section records the user's test result while preserving the distinction between the local working tree and the GitHub branch reviewed for this report update.
+This section began as a record of local validation while branch synchronization was pending. The subsequent target-branch inspection confirmed that the implementation and test file were committed; the earlier pending-synchronization status below is superseded by this completion note and the R1.5-D record in Section 84.21.
 
 ### A. User-reported local test result
 
@@ -5552,7 +5547,7 @@ The target branch was inspected before updating this report. At that point:
 - agents/terminal/retrieval/test_hybrid_retriever.py was not present at the expected path on the target branch (GitHub returned not found).
 - The existing reciprocal_rank_fusion.py implementation was present.
 
-Therefore, the local test result cannot yet be treated as verification that the R1.5-B implementation and tests are present on the target branch. **R1.5-B is locally validated per user report, but branch synchronization and branch-level review remain pending.** Once the implementation and test file are pushed to the target branch, inspect those files and update this record to confirm the branch-level implementation.
+That was the state observed during the earlier review. A later inspection confirmed that `hybrid_retriever.py` contains the implementation and `test_hybrid_retriever.py` is present on the target branch. **The synchronization gap is closed and R1.5-B is complete.** The user reported all nine focused tests passing; this remains user-reported validation, not an independently executed pytest result.
 
 ### C. R1.5-B intended responsibility and boundaries
 
@@ -5565,22 +5560,17 @@ The R1.5-B hybrid orchestrator remains a narrow composition layer:
 
 The orchestrator does not own indexes, embeddings, EvidenceStore resolution, or fusion mathematics. The existing retrievers remain responsible for their own retrieval and authoritative Evidence resolution.
 
-### D. Updated work order and deferred boundaries
+### D. Updated work order and deferred boundaries — historical snapshot
 
-- **R1.5-A — Evidence-level RRF fusion:** complete; focused tests user-reported passing.
-- **R1.5-B — Hybrid retrieval orchestrator:** locally implemented and nine focused tests user-reported passing; synchronization to and review on the target branch pending.
-- **R1.5-C — Public exports and integration boundary:** pending. Do not add package exports as part of R1.5-B.
-- **R1.5-D — Regression/integration tests:** pending.
-- **R1.6 — Retrieval evaluation:** planned.
-- **R1.7 — Narrow runtime retrieval integration boundary:** planned. Do not integrate hybrid retrieval into the active runtime graph before this boundary.
+The pending states in this earlier snapshot have been superseded: **R1.5-A, R1.5-B, R1.5-C, and R1.5-D are now complete.** R1.6 retrieval evaluation is next. R1.7 remains the later narrow agent-facing retrieval integration boundary. Do not integrate hybrid retrieval into the active runtime graph before R1.7.
 
 The R1.4-G end-to-end lexical pipeline test waiver remains in effect and remains a known validation risk. This R1.5-B update does not waive or close that gap, and it does not authorize reranking, query rewriting, MMR, multi-hop retrieval, retrieval-trigger policy, Context Builder implementation, or changes to the healthy runtime graph.
 
 ## 84.20 R1.5-C Public API Completion and R1.5-D Test Plan
 
-**Status:** R1.5-C branch implementation reviewed; user reports all tests pass — December 8, 2026.
+**Status:** R1.5-C complete; its R1.5-D test-plan content is now fulfilled by Section 84.21 — December 8, 2026.
 
-This section records the public retrieval API boundary and defines the next bounded verification phase. It does not authorize runtime-graph integration.
+This section records the public retrieval API boundary. It does not authorize runtime-graph integration.
 
 ### A. R1.5-C branch artifacts inspected
 
@@ -5647,3 +5637,93 @@ After R1.5-D:
 - **R1.7:** remains the later narrow agent-facing integration boundary. Do not integrate retrieval into the active runtime graph before R1.7.
 
 The R1.4-G waiver remains a separate, explicit known validation risk. The active runtime graph remains unchanged throughout R1.5.
+
+
+## 84.21 R1.5-D Composed Retrieval Pipeline — Completion Record
+
+**Status:** Implementation and test file present on the target branch; focused pipeline tests and full retrieval suite reported passing by the user — December 8, 2026.
+
+### A. Branch artifact inspected
+
+The target branch contains:
+
+- `agents/terminal/retrieval/test_hybrid_pipeline.py` — deterministic composed-path regression tests.
+- The test composes the real `DenseSemanticRetriever`, `LexicalRetriever`, `HybridEvidenceRetriever`, and `ReciprocalRankFusion`.
+- External dependencies are replaced with deterministic fakes for query embedding, dense and lexical index access, and authoritative EvidenceStore lookup.
+- No production source file was changed for R1.5-D; the implementation commit added the test module only.
+
+The test module was fetched and reviewed after commit. The user confirms **all tests pass**, including the focused R1.5-D test and the full retrieval suite. This is recorded as user-reported validation; pytest was not independently executed during this repository review.
+
+### B. Composed-path coverage delivered
+
+The new tests cover:
+
+1. **Successful composition:** dense and lexical candidates flow through the real retrievers and hybrid fusion layer; authoritative EvidenceRecords are returned.
+2. **Query and scope propagation:** the requested thread, query, resource reference, and tool filter reach the respective index calls; the result retains the retrieval query.
+3. **Candidate union and overlap:** dense-only, lexical-only, and shared evidence candidates are fused with evidence-level source metadata and RRF scores.
+4. **Empty-source behavior:** dense-only results, lexical-only results, and two empty source results are handled.
+5. **Post-fusion limit:** the query limit is applied after candidate fusion, while `total_candidates` retains the pre-limit unique evidence count.
+6. **Authoritative Evidence boundary:** an index hit without a corresponding EvidenceRecord is rejected.
+7. **Scope consistency:** authoritative Evidence outside the requested resource scope is rejected.
+8. **Failure boundary:** a source retrieval failure propagates rather than returning a partial fused result.
+
+Existing focused R1.5-B tests continue to cover concurrent invocation and sibling cancellation on source failure. Existing RRF tests cover fusion input immutability and the fusion-level validation contract; those behaviors are not duplicated in this composed-path module.
+
+### C. R1.5-D completion decision
+
+R1.5-D is complete based on the presence of the composed-path regression module and the user's confirmation that both the focused and full retrieval test commands pass.
+
+**R1.5 is now complete across all four subphases:**
+
+- R1.5-A — evidence-level Reciprocal Rank Fusion.
+- R1.5-B — concurrent hybrid retrieval orchestration.
+- R1.5-C — public retrieval package exports.
+- R1.5-D — composed dense → lexical → hybrid → RRF regression coverage.
+
+### D. Boundaries retained
+
+R1.5-D does not close or repeat the separately waived R1.4-G end-to-end lexical validation gate. It does not establish retrieval quality, relevance thresholds, or real-world Recall@K/Precision@K. Those questions belong to R1.6.
+
+No reranking, query rewriting, MMR, chunk deduplication, multi-hop retrieval, retrieval-trigger policy, Context Builder implementation, or active runtime graph integration is introduced. The active runtime graph remains unchanged. The narrow agent-facing integration boundary remains R1.7.
+
+---
+
+## 84.22 R1.6 Retrieval Evaluation — Recommended Kickoff Sequence
+
+**Status:** Next phase; design and evaluation-set definition not yet started — December 8, 2026.
+
+### A. Objective
+
+R1.6 must establish a reproducible quality baseline for the existing dense, lexical, and hybrid retrieval approaches before any decision to add reranking or other retrieval enhancements.
+
+The evaluation must answer:
+
+- Are relevant EvidenceRecords retrieved for realistic Terminal Agent information needs?
+- Does hybrid retrieval improve retrieval quality over dense-only and lexical-only retrieval?
+- Are results correctly isolated by thread and requested resource/tool scope?
+- What are the latency and redundancy costs?
+- Which failures are caused by missing evidence, indexing/projection, retrieval, filtering, or ranking?
+
+### B. Recommended work order
+
+1. **R1.6-A — Define the evaluation corpus and query set.** Select representative retained EvidenceRecords and write realistic Terminal Agent questions that require retrieving them. Include semantic questions, exact technical identifiers (paths, filenames, symbols, commands, and error text), mixed semantic/exact queries, and queries with explicit resource/tool scope.
+2. **R1.6-B — Establish relevance judgments.** For each query, record the relevant Evidence IDs and, where useful, graded relevance. Keep the expected relevant set independent of the retriever outputs; do not label retrieved results as relevant merely because a retriever returned them.
+3. **R1.6-C — Define a reproducible runner.** Run dense-only, lexical-only, and hybrid retrieval against the same fixed corpus, query, scope, and top-K settings. Keep the dataset and run configuration versioned so later changes can be compared against the same baseline.
+4. **R1.6-D — Compute retrieval metrics.** At minimum report Recall@K and Precision@K. Add a ranking-sensitive metric such as reciprocal-rank-based quality or NDCG only after the relevance-label format is settled. Report per-query results as well as aggregate results so a strong average cannot hide important failures.
+5. **R1.6-E — Measure operational behavior.** Record latency per retriever and query, result count, duplicate/redundant evidence, empty-result rate, and errors. Separate cold-start/index initialization effects from steady-state retrieval where applicable.
+6. **R1.6-F — Evaluate scope isolation and failure modes.** Include negative tests with evidence from another thread/resource/tool scope, missing or stale index references, empty indexes, and source failures. Distinguish a genuine no-relevant-evidence case from a retrieval defect.
+7. **R1.6-G — Analyze and decide.** Document where dense, lexical, and hybrid retrieval succeed or fail. Recommend the smallest justified next change, or explicitly retain the current algorithms if the measurements do not demonstrate a concrete gap.
+
+### C. Evaluation principles and non-goals
+
+- Use a fixed, labeled query set and authoritative Evidence IDs as ground truth.
+- Compare dense, lexical, and hybrid retrieval under equivalent corpus and scope conditions.
+- Preserve the existing EvidenceStore authority boundary and thread/resource isolation.
+- Do not tune against the evaluation set and then present the same set as independent evidence of generalization; record any iterative tuning and keep a held-out subset if the dataset is large enough.
+- Do not introduce reranking, query rewriting, MMR, multi-hop retrieval, or relevance thresholds before the baseline exposes a concrete failure mode.
+- Do not integrate retrieval into the active runtime graph in R1.6. R1.7 remains the narrow integration phase.
+
+### D. R1.6 exit condition
+
+R1.6 is complete when the project has a versioned evaluation corpus, query set, relevance judgments, reproducible runner, per-query and aggregate quality metrics, latency and redundancy measurements, scope-isolation results, and a documented failure analysis with an evidence-based recommendation for what—if anything—should change before R1.7.
+

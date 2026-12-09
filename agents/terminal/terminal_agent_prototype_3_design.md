@@ -28,12 +28,15 @@ This summary is the current source of truth for phase status. Earlier implementa
 | Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
 | R1.4 lexical/BM25 retrieval | **R1.4-A through R1.4-F complete; R1.4-G waived** | Contracts, normalization/query encoding, persistent SQLite FTS5/BM25 index, LexicalIndexer, Evidence-resolving LexicalRetriever, and scope/filter verification are complete. The separate end-to-end pipeline/regression test phase was explicitly waived; this is not recorded as a passing test gate. See Sections 84.17 and 84.11–84.16 for the historical plan. |
 | R1.5 RRF + hybrid retrieval | **Complete — R1.5-A through R1.5-D** | RRF, concurrent hybrid orchestration, public package exports, and composed dense → lexical → hybrid → RRF regression tests are present on the target branch. The user reports the focused pipeline tests and full retrieval suite pass. See Sections 84.18–84.21. |
-| R1.6 retrieval evaluation | **Next** | Build a labeled Terminal Agent query/evidence evaluation set and measure dense, lexical, and hybrid retrieval quality, scope isolation, latency, redundancy, and failure modes before considering reranking. |
-| R1.7 retrieval integration boundary | **Planned** | Expose validated retrieval through the agent-facing contract; this is not the final trigger policy or Context Builder. |
+| R1.6 agent-facing retrieval integration | **Next** | Complete conservative Evidence eligibility, indexing/backfill, hybrid retrieval service wiring, and an explicit agent-facing retrieval capability. No blanket automatic retrieval before every reasoning step. |
+| R1.7 LangSmith evaluation and observability | **Planned after R1.6** | Evaluate retrieval and agent-level context usefulness with reproducible datasets, reviewed relevance judgments, traces, metrics, latency, and failure analysis. LangSmith is not a production retrieval dependency. |
+| R1.8 retrieval orchestration / trigger policy | **Planned after evaluation** | Decide when the agent should explicitly invoke retrieval based on information need and context sufficiency; do not retrieve automatically before every reasoning step. |
+| R2–R5 advanced retrieval | **Future, evidence-driven** | R2 reranking; R3 context quality, semantic deduplication and MMR; R4 multi-hop / relationship-aware retrieval and query reformulation; R5 retrieval self-improvement. |
+| Evidence quality assessment / knowledge synthesis | **Later P3-6 workstream** | LLM-assisted assessment and synthesis may annotate or derive knowledge from retained evidence; it must not replace raw evidence or become an ingestion gate. |
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** begin **R1.6 retrieval evaluation**, starting with a reproducible, labeled evaluation set before selecting metrics or comparing dense, lexical, and hybrid results. R1.5-A through R1.5-D are complete; the user reports the focused composed-pipeline tests and full retrieval suite pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Keep the active runtime graph unchanged until the planned R1.7 boundary.
+**Immediate next step:** begin **R1.6 agent-facing retrieval integration design**, including the conservative Evidence eligibility policy and the paginated indexing/backfill contract. R1.5-A through R1.5-D are complete; the user reports the focused composed-pipeline tests and full retrieval suite pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: integrate through the existing capability/agentic-loop boundary, not by redesigning the runtime graph. R1.7 is the subsequent LangSmith-backed evaluation phase; R1.8 is the later retrieval-trigger/orchestration phase.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -2931,9 +2934,9 @@ R1.1 defines this dependency structure but does not yet implement candidate gene
 
 ---
 
-# 56. R1.1 → R1.7 Implementation Subphases
+# 56. R1.1 → R1.8 Implementation Subphases
 
-R1 is divided into seven implementation subphases. Each subphase has a concrete capability boundary and should be validated before progressing.
+R1 is divided into eight implementation subphases. Each subphase has a concrete capability boundary and should be validated before progressing.
 
 ## R1.1 — Contracts & Search Representation
 
@@ -3089,63 +3092,77 @@ Hybrid retrieval improves coverage over either signal alone on the initial evalu
 
 ---
 
-## R1.6 — Retrieval Evaluation & Failure Analysis
+## R1.6 — Agent-Facing Retrieval Integration
 
-**Goal:** make retrieval quality measurable before adding R2 reranking.
+**Goal:** connect the already implemented evidence and hybrid retrieval components to the Terminal Agent through an explicit capability, without redesigning the healthy runtime architecture.
 
 Scope:
 
-- realistic Terminal Agent retrieval questions,
-- labeled relevant Evidence,
-- Recall@K,
-- Precision@K,
-- ranking quality,
-- scope-isolation checks,
-- latency measurements,
-- redundant-result analysis,
-- failure classification.
+- **Evidence eligibility:** add a conservative deterministic policy for admitting returned capability results as Evidence. Distinguish useful results, empty/no-match observations, incomplete results, and failed/exceptional executions. Preserve potentially useful incomplete raw results with status and provenance; do not introduce an LLM evidence judge.
+- **Indexing integration:** after authoritative Evidence persistence, synchronously attempt dense and lexical indexing on a best-effort basis. Indexing failure must be observable and recoverable without converting an otherwise successful capability execution into a failure.
+- **Historical backfill:** add true keyset pagination to EvidenceStore enumeration, with stable ordering, a bounded high-water mark, resumable cursor/checkpoint, and idempotent index upserts. Confirm the actual SQLite schema before implementing the query.
+- **Retrieval service construction:** compose the existing dense, lexical, and hybrid retrievers behind a workspace/thread-scoped service boundary.
+- **Explicit agent-facing capability:** expose retrieval as an action the agent can invoke when it has an information need. Supply thread/workspace scope from trusted runtime context, not model-controlled arguments.
+- **Bounded result contract:** return ranked Evidence with provenance and resource references under an explicit result/context-size bound.
+- **Integration tests:** verify new-evidence indexing, historical backfill, authoritative Evidence resolution, thread/workspace isolation, filtering, failure isolation, and capability invocation.
 
-Important principle:
+**Important boundaries:**
 
-> Do not add reranking, query rewriting, MMR, or multi-hop logic merely because those techniques exist. Add them only when R1 measurements demonstrate a concrete failure mode.
+- Retrieval remains an **explicit capability**. R1.6 does not automatically retrieve before every LLM reasoning step.
+- R1.6 does not define the final retrieval-trigger policy or implement a full Context Builder.
+- Do not introduce an LLM-based Evidence quality judge, semantic deduplication, reranking, query rewriting, MMR, or multi-hop retrieval in this phase.
+- Indexes remain derived projections; SQLite EvidenceStore remains authoritative.
+- Preserve the existing runtime graph and integrate at the established capability/agentic-loop boundary.
 
 **Exit condition:**
 
-We have a reproducible R1 evaluation set and can explain where the retrieval system succeeds and fails.
+The agent can explicitly invoke hybrid retrieval and receive bounded, ranked, thread/workspace-scoped authoritative Evidence. Newly retained evidence is indexed best-effort, historical evidence can be backfilled safely, and failures are observable without corrupting successful capability execution.
 
 ---
 
-## R1.7 — R1 Integration Boundary
+## R1.7 — LangSmith Retrieval and Agent Evaluation
 
-**Goal:** expose the validated retrieval capability to the Terminal Agent without redesigning the existing execution runtime.
-
-Flow:
-
-```text
-Agent / Information Need
-          ↓
-EvidenceRetrievalQuery
-          ↓
-EvidenceRetriever
-          ↓
-EvidenceRetrievalResult
-```
+**Goal:** measure the quality and operational effect of the integrated retrieval capability before introducing advanced retrieval techniques or broad automatic triggering.
 
 Scope:
 
-- dependency wiring,
-- retrieval service lifetime,
-- thread/scope propagation,
-- retrieval observability,
-- narrow integration seam for future Context Builder use.
+- versioned, representative Terminal Agent query/evidence evaluation set;
+- independently reviewed relevant Evidence IDs and optional graded relevance;
+- reproducible dense-only, lexical-only, and hybrid retrieval comparisons;
+- Recall@K, Precision@K, MRR and/or NDCG where the relevance labels support them;
+- LangSmith traces for retrieval calls and the surrounding agent trajectory;
+- context usefulness, grounding, and task effectiveness review—not just similarity scores;
+- latency, empty retrievals, indexing failures, retrieval errors, scope violations, and redundant-result analysis;
+- failure attribution across evidence absence, eligibility, indexing/projection, retrieval, ranking, and downstream use.
 
-R1.7 should **not** implement the final retrieval trigger policy or Context Builder.
+LangSmith is an **observability and evaluation layer**, not a production retrieval dependency and not a component that decides which retrieval strategy the agent uses. The agent does not need to migrate to LangChain or LangGraph to use LangSmith.
 
-Those remain higher-level responsibilities.
+Keep offline retrieval evaluation distinct from agent-level evaluation: a relevant EvidenceRecord appearing in top-K does not by itself prove that the agent used it correctly or completed the task.
 
 **Exit condition:**
 
-Terminal Agent can invoke the retrieval subsystem through the stable contract and receive ranked, thread-scoped evidence without knowing the search backend.
+The project has reproducible retrieval and agent-level evaluation results, reviewed datasets, useful traces, per-query and aggregate metrics, operational measurements, and a documented failure analysis that can justify—or reject—each proposed retrieval enhancement.
+
+---
+
+## R1.8 — Selective Retrieval Orchestration / Trigger Policy
+
+**Goal:** decide when the agent should invoke the explicit retrieval capability, based on a real information need, without turning retrieval into an unconditional pre-reasoning step.
+
+Scope:
+
+- define retrieval-trigger conditions such as insufficient current context, recall of an earlier discovery, likely previously retained evidence, or a synthesis step requiring historical support;
+- define when retrieval is unnecessary, including when the current observation/context already answers the question;
+- determine how the agent expresses a focused retrieval query and scope;
+- bound retrieval frequency, result count, and context cost;
+- preserve deterministic scope and execution controls;
+- evaluate trigger precision, missed retrieval opportunities, unnecessary calls, latency, and task impact using the R1.7 evaluation harness.
+
+The trigger policy may be LLM-assisted where semantic judgment is needed, but its inputs, allowed scope, budgets, and observable outcomes must remain explicit. It must not become an unbounded loop or a requirement to retrieve before every reasoning call.
+
+**Exit condition:**
+
+The agent invokes retrieval at appropriate information-need boundaries, avoids unnecessary calls, and improves task/context outcomes without destabilizing the existing execution loop.
 
 ---
 
@@ -3162,12 +3179,14 @@ R1.4 Lexical Retrieval
       ↓
 R1.5 RRF Fusion
       ↓
-R1.6 Evaluation
+R1.6 Agent-Facing Integration
       ↓
-R1.7 Integration
+R1.7 LangSmith Evaluation
+      ↓
+R1.8 Selective Retrieval Orchestration
 ```
 
-R1.6 is intentionally before R2 because the system should measure the baseline before introducing a more expensive reranking stage.
+R1.7 evaluates the integrated baseline before R2 reranking or other advanced retrieval techniques are considered. R1.8 defines selective invocation only after the explicit capability and its quality/operational behavior have been measured.
 
 ---
 
@@ -3181,10 +3200,14 @@ The following are **current implementation candidates**, not permanent architect
 | Dense index | Qdrant | Hidden behind DenseIndex |
 | Lexical retrieval | BM25 | Hidden behind LexicalIndex |
 | Fusion | RRF | Implemented independently of storage |
-| Reranking | Deferred to R2 | Must not leak into R1 contracts |
-| Diversity/MMR | Deferred to R3 | Must be justified by evaluation |
-| Multi-hop | Deferred to R4 | Higher-level iterative retrieval |
-| Self-improvement | Deferred to R5 | Outside critical retrieval path |
+| Agent-facing retrieval capability | R1.6 | Explicit capability; not unconditional automatic retrieval |
+| LangSmith evaluation | R1.7 | Observability/evaluation only; not a production retrieval dependency |
+| Retrieval trigger policy | R1.8 | Selective invocation after integration and evaluation |
+| Reranking | Deferred to R2 | Must be justified by R1.7 evaluation |
+| Diversity, semantic deduplication and MMR | Deferred to R3 | Context-quality work; must be justified by measured redundancy |
+| Multi-hop and query reformulation | Deferred to R4 | Higher-level iterative, relationship-aware retrieval |
+| LLM-assisted Evidence quality assessment / knowledge synthesis | P3-6 | Post-retention assessment/synthesis; never a gate that discards raw Evidence |
+| Retrieval self-improvement | Deferred to R5 | Trajectory-based feedback; outside critical retrieval path |
 
 ---
 
@@ -5688,9 +5711,9 @@ No reranking, query rewriting, MMR, chunk deduplication, multi-hop retrieval, re
 
 ---
 
-## 84.22 R1.6 Retrieval Evaluation — Recommended Kickoff Sequence
+## 84.22 Historical R1.6 Retrieval Evaluation Plan — Superseded
 
-**Status:** Next phase; design and evaluation-set definition not yet started — December 8, 2026.
+**Status:** Historical roadmap snapshot — December 8, 2026. The plan below originally assigned evaluation to R1.6. It is retained to preserve the decision history, but its phase numbering and sequence are superseded by Section 84.23: agent-facing integration is now R1.6 and LangSmith-backed evaluation is R1.7.
 
 ### A. Objective
 
@@ -5727,3 +5750,87 @@ The evaluation must answer:
 
 R1.6 is complete when the project has a versioned evaluation corpus, query set, relevance judgments, reproducible runner, per-query and aggregate quality metrics, latency and redundancy measurements, scope-isolation results, and a documented failure analysis with an evidence-based recommendation for what—if anything—should change before R1.7.
 
+
+
+## 84.23 Revised Retrieval Integration, Evaluation, and Advanced-Capability Roadmap
+
+**Status:** Accepted roadmap update — December 9, 2026. This section is the current source of truth for the ordering of R1.6 onward and supersedes conflicting earlier phase tables and kickoff snapshots, including the old R1.6/R1.7 ordering in Sections 56–58 and 84.22.
+
+### A. Why the roadmap changed
+
+The earlier plan placed offline retrieval evaluation before agent-facing integration. After reviewing the existing components and agreeing on the implementation boundary, the sequence is now:
+
+1. Integrate the existing retrieval subsystem through an explicit agent-facing capability.
+2. Evaluate the integrated retrieval and agent behavior with LangSmith plus reviewed evaluation datasets.
+3. Use those results to design selective retrieval orchestration and decide when the agent should call retrieval.
+4. Add advanced retrieval and knowledge-processing capabilities only when their prerequisites and measured failure modes justify them.
+
+This ordering does not mean LangSmith is required at runtime. It is an evaluation/observability layer and does not make the production retrieval subsystem dependent on LangChain or LangGraph.
+
+### B. Revised R1 sequence
+
+| Phase | Responsibility | Status / boundary |
+|---|---|---|
+| R1.1–R1.5 | Contracts, search representation, dense and lexical retrieval, and RRF hybrid composition | Complete; see Sections 84.18–84.21 |
+| **R1.6** | Agent-facing retrieval integration | Next; includes conservative Evidence eligibility, indexing integration, keyset-paginated historical backfill, hybrid service construction, explicit capability, bounded result contract, and integration tests |
+| **R1.7** | LangSmith retrieval and agent evaluation | Planned after R1.6; traces, reviewed datasets, retrieval metrics, context usefulness, task effectiveness, and operational failure analysis |
+| **R1.8** | Selective retrieval orchestration / trigger policy | Planned after R1.7; decide when to invoke the explicit capability, not unconditional retrieval before every reasoning step |
+
+### C. R1.6 implementation decisions already agreed
+
+The following decisions are accepted for R1.6:
+
+- **Explicit retrieval capability:** the agent can invoke retrieval when it has an information need. Do not insert an unconditional retrieval call before every reasoning step.
+- **Synchronous best-effort indexing:** after authoritative Evidence persistence, attempt dense and lexical indexing synchronously. Indexing failures must be observable/recoverable and must not turn a successful capability result into a failed execution.
+- **Conservative deterministic Evidence eligibility:** filter only clearly ineligible outcomes. Preserve potentially useful incomplete results and their status/provenance. Do not add an LLM-based evidence judge.
+- **True historical pagination:** add keyset pagination with stable ordering, a high-water mark, resumable cursor/checkpoint, and idempotent upserts. Verify the actual SQLite schema before writing the query.
+- **Authoritative storage:** SQLite EvidenceStore remains the source of truth; dense and lexical indexes are derived projections.
+- **Scope trust:** thread/workspace scope comes from trusted runtime context, not model-controlled tool arguments.
+- **Runtime preservation:** integrate at the existing capability/agentic-loop boundary. Do not redesign the healthy runtime graph.
+
+### D. Where each deferred capability belongs
+
+The earlier report already allocated several advanced techniques to R2–R5. The revised roadmap makes the mapping explicit and adds the missing assignments.
+
+| Capability | Planned phase | Intended responsibility and guardrail |
+|---|---|---|
+| LLM-based Evidence quality assessment | **P3-6 — Knowledge synthesis / Evidence interpretation** | Assess or annotate retained Evidence for quality, completeness, confidence, relevance, and usefulness. This is post-retention interpretation, not an ingestion gate. Preserve raw Evidence and provenance even when the assessment is uncertain or negative. |
+| Semantic deduplication | **R3 — Context quality / diversity** | Identify near-duplicate or overlapping evidence/chunks to reduce redundant context. Do not conflate this with R1.5's evidence-level RRF candidate fusion or deterministic identity handling. |
+| Automatic retrieval before every reasoning step | **Not planned** | The project has not decided to do this, and the revised architecture explicitly rejects unconditional retrieval. |
+| Retrieval trigger policy / selective automatic invocation | **R1.8 — Retrieval orchestration** | Decide when an information need warrants invoking the explicit retrieval capability, using context sufficiency and prior discoveries as signals. Bound calls and evaluate unnecessary/missed retrievals. |
+| Reranking | **R2 — Precision / reranking** | Reorder a bounded R1 candidate pool and demonstrate measurable improvement over the R1.7 baseline. |
+| MMR / diversity selection | **R3 — Context quality / diversity** | Select complementary evidence under a context budget; introduce MMR only if redundancy measurements justify it. |
+| Query rewriting / reformulation | **R4 — Multi-hop / relationship-aware retrieval** | Reformulate follow-up queries as the agent discovers unresolved dependencies or new information needs. Do not add a query-rewriting model to the initial R1.6 capability. |
+| Multi-hop retrieval | **R4 — Multi-hop / relationship-aware retrieval** | Iteratively retrieve evidence across discovered dependencies and relationships when one retrieval pass is insufficient. |
+| Retrieval self-improvement | **R5 — Retrieval self-improvement** | Analyze trajectories, missed evidence, unnecessary retrievals, ranking feedback, and evaluation history. Keep improvement outside the critical execution path. |
+
+### E. Evidence quality assessment is not Evidence admission
+
+The terms must remain separate:
+
+1. **Eligibility/admission (R1.6):** deterministic handling of execution outcomes. It prevents clearly invalid outcomes from being represented as successful findings, but preserves empty/no-match observations and potentially useful incomplete results with explicit status.
+2. **Quality assessment (P3-6):** a later LLM-assisted interpretation/annotation of already retained Evidence. It may estimate completeness, reliability, relevance, confidence, or usefulness for a particular purpose.
+3. **Retrieval relevance (R1.7 and later):** whether Evidence is relevant to a particular query, measured with reviewed relevance judgments and retrieval metrics.
+4. **Context selection (R3):** which retrieved Evidence should be included in a bounded reasoning context.
+
+An LLM assessment must not silently delete, overwrite, or demote the authoritative raw EvidenceRecord. Any derived assessment must retain provenance and remain distinguishable from the source observation.
+
+### F. Evaluation gates before advanced techniques
+
+- **R1.7** establishes retrieval and agent-level baselines. Use LangSmith for traces and evaluation workflows, with a versioned query/evidence dataset and human-reviewed relevance judgments. Track Recall@K, Precision@K, MRR/NDCG where appropriate, context usefulness, grounding, task effectiveness, latency, empty results, errors, and redundant results.
+- **R2** should proceed only if the R1.7 results show a ranking/precision problem that a reranker can plausibly solve.
+- **R3** should proceed only if the evaluation shows material redundancy or context-budget problems. Semantic deduplication and MMR belong here, not in the basic hybrid retrieval integration.
+- **R4** should proceed when evaluation or real agent trajectories show that single-pass retrieval cannot resolve linked information needs. Query reformulation is part of this iterative process.
+- **P3-6 knowledge synthesis / Evidence interpretation** should build on reliable retained Evidence and provenance. It must not be pulled into R1.6 as an LLM call on every tool result.
+- **R5** should use accumulated retrieval trajectories and evaluation evidence; do not make retrieval self-improvement a dependency of live task execution.
+
+### G. Explicit non-goals retained
+
+- No unconditional retrieval before every reasoning call.
+- No LLM-based Evidence quality judge in the R1.6 ingestion path.
+- No semantic deduplication, MMR, reranking, query rewriting, or multi-hop retrieval in R1.6.
+- No LangSmith dependency in production retrieval or runtime decision-making.
+- No broad runtime graph redesign.
+- No changes to the deferred output/presentation layer as part of this retrieval roadmap.
+
+The active runtime graph remains healthy and should be preserved. R1.6 is a narrow capability integration; R1.7 measures it; R1.8 determines when it should be invoked; later phases add only evidence-justified enhancements.

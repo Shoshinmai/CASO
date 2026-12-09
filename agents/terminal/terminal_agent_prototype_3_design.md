@@ -5901,3 +5901,89 @@ R1.6-A is accepted as a design/contracts phase. Its settled outcomes are:
 - bounded searchable representations with original artifact preservation.
 
 **R1.6-B begins implementation of the indexing/persistence integration and the necessary EvidenceStore pagination/checkpoint substrate.** It must first inspect and respect the actual indexer, artifact, and capability execution contracts. R1.6-B does not implement the hybrid retrieval service, agent-facing capability, result formatting, or trigger policy; those remain later R1.6 subphases. No runtime-graph redesign, LangSmith dependency, LLM Evidence judge, reranker, MMR, query rewriting, or multi-hop retrieval is authorized by this phase.
+
+
+---
+
+## 84.25 R1.6-B Branch Inspection — Implementation Findings and Work Order
+
+**Status:** Source inspection complete; implementation scope established — December 9, 2026. This section records the actual target-branch behavior inspected for R1.6-B. It does not claim production changes or tests are complete.
+
+### A. Current Evidence persistence and result classification
+
+Inspected:
+
+- `agents/terminal/agentic_loop/evidence.py`
+- `agents/terminal/evidence/models.py`
+- `agents/terminal/evidence/sqlite_store.py`
+- `agents/terminal/observer/agentic_loop_observation_models.py`
+
+Findings:
+
+1. `build_agentic_loop_evidence()` currently retains only `ToolExecutionOutcome.RETURNED` results. It preserves `completeness` and `artifact_storage_status` in provenance metadata, but it does not record a normalized empty/non-empty result state.
+2. Empty strings are currently converted to the literal `"(empty tool result)"`; other JSON-compatible values are serialized normally. Consequently, an empty list/dict/null is not currently distinguished from a meaningful structured result at the Evidence boundary.
+3. `EvidenceRecord` has no dedicated completeness or result-state fields. For R1.6, retain the accepted metadata-based approach unless implementation demonstrates that it cannot express the required contract.
+4. SQLite `evidence_records` has `thread_id`, `evidence_id`, `tool_name`, `record_json`, and `created_at`. The primary key is `(thread_id, evidence_id)`; `created_at` defaults to SQLite `CURRENT_TIMESTAMP`.
+5. `SQLiteEvidenceStore.add()` is an idempotent upsert by thread/evidence ID. Its current `list()` implementation fetches all rows for the thread (or tool filter), orders by `rowid DESC`, and only then applies the Python-side resource filter and limit. This is not bounded database pagination.
+6. `EvidenceStore` currently exposes only `add`, `get`, and `list`; it has no thread enumeration, high-water mark, page cursor, or durable backfill checkpoint API.
+
+### B. Current search projection and indexer behavior
+
+Inspected:
+
+- `agents/terminal/retrieval/search_document.py`
+- `agents/terminal/retrieval/dense_retriever/dense_indexer.py`
+- `agents/terminal/retrieval/lexical_retriever/lexical_indexer.py`
+- `agents/terminal/retrieval/models.py`
+
+Findings:
+
+1. `DeterministicSearchDocumentBuilder.build()` raises when its generated search body is empty. For canonical structured content it falls back to serializing the structured payload, so an empty structured payload can currently become a searchable JSON representation.
+2. Both DenseIndexer and LexicalIndexer reject an EvidenceRecord that produces an empty SearchDocument list. They also process a batch as a single projection operation; a single empty record currently aborts that projection batch.
+3. The builder already derives deterministic document IDs from `thread_id`, `evidence_id`, and `chunk_id`. The underlying dense LanceDB index uses merge/upsert semantics by `document_id`; the lexical index uses its own persistent SQLite/FTS5 storage.
+4. The builder's `max_chunk_chars` is a per-chunk bound, not a total searchable-content bound. Its current splitting behavior can create an arbitrary number of chunks for a large EvidenceRecord. R1.6-B must introduce an explicit bounded searchable projection while retaining the complete authoritative EvidenceRecord.
+5. The public retrieval package already exports the embedding provider, document builder, DenseIndexer, LexicalIndexer, and their result/error types. No new retrieval algorithm or change to the existing retriever contracts is needed for indexing integration.
+
+### C. Current capability and artifact-storage flow
+
+Inspected:
+
+- `agents/terminal/agentic_loop/agentic_loop_operations.py`
+- `agents/terminal/agentic_loop/agentic_loop_nodes.py`
+- `agents/terminal/agentic_loop/agentic_loop_runner.py`
+- `agents/terminal/memory/artifact_store.py`
+- `agents/terminal/memory/artifact.py`
+
+Findings:
+
+1. `execute_selected_capability()` invokes a capability, attempts to store its original result in ArtifactStore, then calls `retain_agentic_loop_evidence()`. Evidence persistence failures are caught and represented separately; they do not rewrite a returned capability into an execution failure.
+2. **Neither DenseIndexer nor LexicalIndexer is invoked after Evidence persistence today.** This is the direct integration point for R1.6-B: after successful Evidence persistence, invoke a dedicated indexing coordinator without changing capability execution semantics.
+3. `ToolResultRecord` already distinguishes execution outcome, completeness, artifact-storage status, Evidence ID, and Evidence-storage error. It has no per-index status fields. Durable projection outcomes should not be represented only in transient observation text.
+4. The current `ArtifactStore` is a process-local dictionary. It stores original tool results but is not restart-durable. By contrast, the current EvidenceRecord stores the serialized original result in the workspace-scoped SQLite EvidenceStore. Therefore, EvidenceStore—not the current ArtifactStore—must remain the durable source for retained result content in this phase. Do not claim that ArtifactStore references survive process restart.
+5. The current capability flow uses the shared `execute_selected_capability()` operation from both the graph node and standalone runner. Integrate at this shared operation so both paths receive the same best-effort indexing behavior; do not add separate indexing calls to the graph node and runner.
+
+### D. R1.6-B implementation work order
+
+R1.6-B should be implemented in the following bounded sequence:
+
+1. **B1 — Deterministic result-state classification.** Normalize the returned payload once and record `result_state` in Evidence provenance. Define genuinely empty top-level payloads explicitly (for example null, blank strings, and empty top-level collections). Do not classify meaningful values such as `0` or `false` as empty. Do not treat a structured response such as `{"matches": []}` as empty merely because its result collection has no entries.
+2. **B2 — Search-document eligibility and bounded projection.** Return zero SearchDocuments for records explicitly classified as genuinely empty. Preserve meaningful structured no-match responses as searchable. Bound total projected content/chunks independently from the per-chunk character limit; retain the full original payload in authoritative Evidence and record projection truncation metadata. Do not mutate EvidenceRecord.
+3. **B3 — Empty-safe indexer semantics.** Both indexers must accept zero projected documents as a successful no-op. In mixed batches, skip only the records that produce no documents and continue indexing the eligible records. Preserve validation for malformed builder output and invalid document identity/scope.
+4. **B4 — Indexing coordinator and report.** Add one service that receives the persisted EvidenceRecord and trusted `thread_id`/`workspace_root`, invokes DenseIndexer and LexicalIndexer independently, and returns a typed per-projection outcome. A failure in one must not suppress the other. A non-indexable observation is reported as a deliberate skip, not a failure.
+5. **B5 — Durable projection status.** Persist dense and lexical status independently in workspace-scoped SQLite, keyed by `(thread_id, evidence_id)`, with bounded error details and update time. This status is separate from authoritative Evidence content and is the basis for observability and retry. Do not rely solely on `ToolResultRecord` or graph state for recovery.
+6. **B6 — SQLite page and checkpoint substrate.** Extend the EvidenceStore contract with bounded page reads, thread enumeration, high-water capture, and durable checkpoint read/write. Use the accepted `(created_at, evidence_id)` ordering tuple and fixed high-water boundary; do not use implicit `rowid`. Page reads must apply filters and limits in SQL rather than fetching the whole thread. Checkpoint only after all eligible records in the page have successful dense and lexical outcomes, with known non-indexable records treated as successfully classified skips.
+7. **B7 — Shared capability-flow integration.** Invoke the coordinator immediately after Evidence persistence inside `execute_selected_capability()`. Catch and record indexing failures separately. Do not change `ToolExecutionOutcome.RETURNED`, do not replace the original capability result, and do not let indexing failure abort the agentic loop.
+8. **B8 — Focused tests.** Cover empty top-level values versus structured no-match results; mixed batches containing empty and searchable Evidence; independent dense/lexical failure; persisted projection status; idempotent retries; keyset page boundaries and stable tie ordering; high-water behavior; checkpoint resume/retry; and capability outcome preservation when indexing fails.
+
+### E. Important implementation constraints and open technical detail
+
+- The embedding provider is the existing Ollama-backed `Qwen3EmbeddingProvider` (default model `qwen3-embedding:0.6b`, dimension 1024). Dense indexing may fail because the local Ollama service/model is unavailable; that must not prevent lexical indexing.
+- Use the same deterministic SearchDocumentBuilder contract for both projections so the two indexes receive consistent document IDs and content.
+- The current SQLite `created_at` default has second-level precision. The implementation must verify that the accepted `(created_at, evidence_id)` cursor and high-water semantics remain correct when many rows share a timestamp and when inserts occur during backfill. If the existing timestamp representation cannot provide a safe fixed boundary, add a monotonic persisted ordering key through a schema migration rather than falling back to implicit `rowid`; document the compatibility behavior for existing rows.
+- The existing EvidenceRecord stores the full normalized payload. The bounded search projection must not truncate or overwrite that authoritative content.
+- The in-memory ArtifactStore is not made durable by R1.6-B unless a separately justified artifact-lifecycle requirement is approved. The durable retained result is the EvidenceRecord in SQLite; artifact references must not be represented as restart-safe.
+- Do not introduce retrieval calls, hybrid retriever wiring, an agent-facing capability, LangSmith, retrieval trigger policy, output-layer work, or runtime-graph redesign in R1.6-B.
+
+### F. R1.6-B exit condition
+
+R1.6-B is complete when returned Evidence is deterministically classified and persisted, searchable projections are bounded and empty-safe, dense and lexical indexing run independently with durable per-projection outcomes, the EvidenceStore supports bounded resumable keyset backfill with durable checkpoints, and the shared capability operation invokes best-effort indexing without changing the successful execution outcome. Focused tests must prove these contracts, including recovery after a failed projection and process restart.

@@ -36,7 +36,7 @@ This summary is the current source of truth for phase status. Earlier implementa
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** begin **R1.6 agent-facing retrieval integration design**, including the conservative Evidence eligibility policy and the paginated indexing/backfill contract. R1.5-A through R1.5-D are complete; the user reports the focused composed-pipeline tests and full retrieval suite pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: integrate through the existing capability/agentic-loop boundary, not by redesigning the runtime graph. R1.7 is the subsequent LangSmith-backed evaluation phase; R1.8 is the later retrieval-trigger/orchestration phase.
+**Immediate next step:** implement **R1.6-B indexing integration** under the accepted R1.6-A contracts. R1.6-A design/contracts are recorded in Section 84.24. R1.5-A through R1.5-D are complete; the user reports the focused composed-pipeline tests and full retrieval suite pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: integrate through the existing capability/agentic-loop boundary, not by redesigning the runtime graph. R1.7 is the subsequent LangSmith-backed evaluation phase; R1.8 is the later retrieval-trigger/orchestration phase.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -5772,7 +5772,7 @@ This ordering does not mean LangSmith is required at runtime. It is an evaluatio
 | Phase | Responsibility | Status / boundary |
 |---|---|---|
 | R1.1–R1.5 | Contracts, search representation, dense and lexical retrieval, and RRF hybrid composition | Complete; see Sections 84.18–84.21 |
-| **R1.6** | Agent-facing retrieval integration | Next; includes conservative Evidence eligibility, indexing integration, keyset-paginated historical backfill, hybrid service construction, explicit capability, bounded result contract, and integration tests |
+| **R1.6** | Agent-facing retrieval integration | In progress; R1.6-A design/contracts accepted; R1.6-B indexing integration next. Includes conservative Evidence eligibility, indexing/backfill, hybrid service construction, explicit capability, bounded result contract, and integration tests |
 | **R1.7** | LangSmith retrieval and agent evaluation | Planned after R1.6; traces, reviewed datasets, retrieval metrics, context usefulness, task effectiveness, and operational failure analysis |
 | **R1.8** | Selective retrieval orchestration / trigger policy | Planned after R1.7; decide when to invoke the explicit capability, not unconditional retrieval before every reasoning step |
 
@@ -5834,3 +5834,70 @@ An LLM assessment must not silently delete, overwrite, or demote the authoritati
 - No changes to the deferred output/presentation layer as part of this retrieval roadmap.
 
 The active runtime graph remains healthy and should be preserved. R1.6 is a narrow capability integration; R1.7 measures it; R1.8 determines when it should be invoked; later phases add only evidence-justified enhancements.
+
+
+---
+
+## 84.24 R1.6-A Integration Architecture and Indexing Contracts — Accepted
+
+**Status:** Design/contracts accepted by the user — December 9, 2026. This section records the settled R1.6-A decisions and is the implementation contract for R1.6-B onward. No R1.6 production implementation is claimed complete by this design record.
+
+### A. Evidence retention and search-index eligibility are separate
+
+The authoritative EvidenceStore records returned observations. Whether an observation should be projected into dense and lexical search indexes is a separate deterministic decision.
+
+- A capability that was not attempted or raised an exception does not produce a successful tool-result EvidenceRecord through the current agentic-loop Evidence builder.
+- A normally returned result is retained, including incomplete or empty observations, with execution outcome, completeness, and artifact-storage status preserved in provenance metadata.
+- **Genuinely empty returned payloads remain in EvidenceStore as explicitly classified observations, but are not search-index eligible.**
+- **Meaningful structured no-match results remain index eligible.** For example, a structured search response with an empty `matches` list still communicates what was searched and that no matches were returned; it is not equivalent to an absent/empty payload.
+- Partial, unknown-completeness, and unavailable-completeness returned observations are not rejected solely because of their completeness label. Their known status must remain visible in provenance, and deterministic eligibility depends on whether the result contains meaningful searchable information.
+- No LLM-based Evidence judge is introduced in R1.6.
+
+For the initial contract, preserve the existing EvidenceRecord model shape and store standardized status values in `EvidenceProvenance.metadata`; do not add top-level model fields unless implementation proves the metadata contract insufficient. The intended metadata vocabulary is `outcome`, `completeness`, `result_state` (`non_empty` or `empty`), and `artifact_storage_status`.
+
+The SearchDocumentBuilder must represent a known non-searchable empty observation as **zero SearchDocuments**, not as an indexing exception. A meaningful structured no-match response must still produce a searchable representation. Do not classify every nested empty collection as an empty result: the decision must distinguish an empty payload from a meaningful response whose result set happens to be empty.
+
+### B. Persistence and best-effort indexing order
+
+1. Persist the authoritative EvidenceRecord to SQLite EvidenceStore first.
+2. Evaluate deterministic search-index eligibility from the retained record and its provenance/content.
+3. If eligible, attempt dense and lexical indexing independently. A failure in one projection must not prevent attempting the other.
+4. Record the outcome of each projection separately, including enough error detail to support diagnosis and retry.
+5. Indexing failure must not convert a successfully returned and persisted capability result into a failed capability execution.
+6. Use deterministic document IDs derived from thread, evidence, and chunk identity so retrying an upsert is idempotent.
+7. A known non-searchable empty observation is a successful no-op for indexing, not an index failure.
+
+The indexes remain derived projections. SQLite EvidenceStore remains authoritative. The active runtime graph is not redesigned; the integration belongs at the existing capability/agentic-loop boundary.
+
+### C. Historical backfill and recovery contract
+
+Historical Evidence must be indexed through bounded, resumable pages rather than an unbounded `list()` call.
+
+- Extend the EvidenceStore contract with thread enumeration, a bounded page read, and high-water-mark support.
+- Use a stable keyset cursor based on the immutable ordering tuple `(created_at, evidence_id)`; do not rely on SQLite's implicit `rowid` as a durable cursor.
+- Capture a per-thread high-water mark when a backfill run starts so records arriving later do not make the current run unbounded.
+- Persist a per-thread checkpoint/cursor so a process restart can resume.
+- Process a bounded page at a time. Apply deterministic eligibility to each record and index eligible records in both projections.
+- Advance the page checkpoint only after both dense and lexical indexing for that page have succeeded (or after each record has been conclusively classified as non-indexable). If either projection fails, leave the page retryable; repeating successful upserts is safe.
+- New Evidence continues to receive synchronous best-effort indexing. A later backfill run reconciles records missed by a transient failure.
+
+The exact checkpoint table/model and page API names are implementation details to be settled in R1.6-B after inspecting the existing storage/indexer contracts. The cursor ordering and checkpoint semantics above are fixed.
+
+### D. Oversized results and artifacts
+
+Preserve the original result when artifact storage succeeds and keep the Evidence/search projection bounded. The EvidenceRecord must retain the artifact reference and explicit truncation/storage provenance where applicable. Never silently discard the original merely because it is large. If artifact storage fails, preserve the original payload through the existing fallback path. Do not invent an inline-size threshold: select it only after inspecting the actual artifact-storage and observation-bounding behavior in the implementation.
+
+### E. R1.6-A acceptance and R1.6-B boundary
+
+R1.6-A is accepted as a design/contracts phase. Its settled outcomes are:
+
+- deterministic separation of Evidence retention from index eligibility;
+- empty returned observations retained but not indexed when genuinely empty;
+- structured no-match observations remain index eligible;
+- independent best-effort dense and lexical indexing after persistence;
+- observable and retryable projection failures;
+- stable keyset pagination with a per-thread high-water mark and durable resumable checkpoint;
+- idempotent indexing retries;
+- bounded searchable representations with original artifact preservation.
+
+**R1.6-B begins implementation of the indexing/persistence integration and the necessary EvidenceStore pagination/checkpoint substrate.** It must first inspect and respect the actual indexer, artifact, and capability execution contracts. R1.6-B does not implement the hybrid retrieval service, agent-facing capability, result formatting, or trigger policy; those remain later R1.6 subphases. No runtime-graph redesign, LangSmith dependency, LLM Evidence judge, reranker, MMR, query rewriting, or multi-hop retrieval is authorized by this phase.

@@ -12,7 +12,7 @@
 
 This document is the living design record for **Terminal Agent Prototype 3**.
 
-### Current project status — December 8, 2026
+### Current project status — December 9, 2026
 
 This summary is the current source of truth for phase status. Earlier implementation logs and status snapshots are retained as historical records of what was known at the time; where an older snapshot conflicts with this summary or the later completion records, the later record takes precedence.
 

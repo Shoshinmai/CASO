@@ -1,8 +1,9 @@
 from langchain_core.runnables import RunnableConfig
 from pathlib import Path
 
+from agents.terminal.agentic_loop.agentic_loop_critic_models import CriticConsultationState
 from agents.terminal.state import TerminalState
-from models import (
+from agents.terminal.models import (
     ActiveTaskMemory,
     EphemeralExecutionState,
     ExecutionMemory,
@@ -10,7 +11,7 @@ from models import (
     TaskContext,
     ThreadMemory,
 )
-from runtime.models import RuntimeState
+from agents.terminal.runtime.models import RuntimeState
 
 
 

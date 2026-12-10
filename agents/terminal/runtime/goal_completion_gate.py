@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 
 from agents.terminal.runtime.plan_execution_outcome import PlanExecutionOutcome
 from agents.terminal.task_plan.models import TaskItemStatus, TaskPlan, TaskPlanStatus
-from models import ActiveTaskMemory
+from agents.terminal.models import ActiveTaskMemory
 
 MAX_GOAL_COMPLETION_REJECTIONS = 2
 

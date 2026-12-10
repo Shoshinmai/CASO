@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from tree_sitter import Language, Parser
 import tree_sitter_python
 
-from code_intelligence.models import (
+from agents.terminal.code_intelligence.models import (
     CodeParseResult,
     ParseDiagnostic,
 )
-from code_intelligence.symbols import extract_imports, extract_symbols
+from agents.terminal.code_intelligence.symbols import extract_imports, extract_symbols
 
 
 @dataclass(frozen=True, slots=True)

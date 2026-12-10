@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import math
@@ -7,10 +6,15 @@ from pathlib import Path
 from typing import Callable
 
 from agents.terminal.evidence.models import EvidenceRecord
-from agents.terminal.retrieval.contracts import DenseIndex, EmbeddingProvider, SearchDocumentBuilder
+from agents.terminal.retrieval.contracts import (
+    DenseIndex,
+    EmbeddingProvider,
+    SearchDocumentBuilder,
+)
 from agents.terminal.retrieval.models import SearchDocument
 
 from .dense_lancedb import get_workspace_dense_index
+
 
 class DenseIndexerError(RuntimeError):
     """Raised when the Evidence-to-dense-index write path fails."""
@@ -51,9 +55,7 @@ class DenseIndexer:
         self.document_builder = document_builder
         self.embedding_provider = embedding_provider
         self.vector_dimension = vector_dimension
-        self.dense_index_factory = (
-            dense_index_factory or get_workspace_dense_index
-        )
+        self.dense_index_factory = dense_index_factory or get_workspace_dense_index
 
         provider_dimension = getattr(
             embedding_provider,
@@ -61,10 +63,7 @@ class DenseIndexer:
             None,
         )
 
-        if (
-            provider_dimension is not None
-            and provider_dimension != vector_dimension
-        ):
+        if provider_dimension is not None and provider_dimension != vector_dimension:
             raise ValueError(
                 "Embedding provider dimension does not match "
                 "DenseIndexer vector_dimension."
@@ -100,9 +99,7 @@ class DenseIndexer:
 
         for index, evidence in enumerate(evidence_records):
             if not isinstance(evidence, EvidenceRecord):
-                raise TypeError(
-                    f"evidence_records[{index}] must be an EvidenceRecord."
-                )
+                raise TypeError(f"evidence_records[{index}] must be an EvidenceRecord.")
 
         documents: list[SearchDocument] = []
 
@@ -118,16 +115,12 @@ class DenseIndexer:
                 )
 
             if not projected_documents:
-                raise DenseIndexerError(
-                    "An EvidenceRecord produced no SearchDocuments: "
-                    f"{evidence.evidence_id}"
-                )
+                continue
 
             for document in projected_documents:
                 if not isinstance(document, SearchDocument):
                     raise DenseIndexerError(
-                        "SearchDocumentBuilder returned an invalid "
-                        "document type."
+                        "SearchDocumentBuilder returned an invalid " "document type."
                     )
 
                 if document.evidence_id != evidence.evidence_id:
@@ -145,11 +138,14 @@ class DenseIndexer:
                 documents.append(document)
 
         self._validate_document_ids(documents)
+        
+        if not documents:
+            return DenseIndexingResult(
+                evidence_count=len(evidence_records),
+                document_count=0,
+            )
 
-        texts = [
-            document.text
-            for document in documents
-        ]
+        texts = [document.text for document in documents]
 
         vectors = await self.embedding_provider.embed_documents(
             texts,
@@ -184,20 +180,14 @@ class DenseIndexer:
         if not isinstance(thread_id, str) or not thread_id.strip():
             raise ValueError("thread_id cannot be empty.")
 
-        if (
-            workspace_root is None
-            or not str(workspace_root).strip()
-        ):
+        if workspace_root is None or not str(workspace_root).strip():
             raise ValueError("workspace_root cannot be empty.")
 
     @staticmethod
     def _validate_document_ids(
         documents: list[SearchDocument],
     ) -> None:
-        document_ids = [
-            document.document_id
-            for document in documents
-        ]
+        document_ids = [document.document_id for document in documents]
 
         if len(document_ids) != len(set(document_ids)):
             raise DenseIndexerError(
@@ -211,9 +201,7 @@ class DenseIndexer:
         expected_count: int,
     ) -> None:
         if not isinstance(vectors, list):
-            raise DenseIndexerError(
-                "EmbeddingProvider must return a list of vectors."
-            )
+            raise DenseIndexerError("EmbeddingProvider must return a list of vectors.")
 
         if len(vectors) != expected_count:
             raise DenseIndexerError(
@@ -223,9 +211,7 @@ class DenseIndexer:
 
         for vector_index, vector in enumerate(vectors):
             if not isinstance(vector, list):
-                raise DenseIndexerError(
-                    f"vectors[{vector_index}] must be a list."
-                )
+                raise DenseIndexerError(f"vectors[{vector_index}] must be a list.")
 
             if len(vector) != self.vector_dimension:
                 raise DenseIndexerError(
@@ -234,17 +220,12 @@ class DenseIndexer:
                 )
 
             for value_index, value in enumerate(vector):
-                if (
-                    isinstance(value, bool)
-                    or not isinstance(value, (int, float))
-                ):
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
                     raise DenseIndexerError(
-                        f"vectors[{vector_index}][{value_index}] "
-                        "must be numeric."
+                        f"vectors[{vector_index}][{value_index}] " "must be numeric."
                     )
 
                 if not math.isfinite(float(value)):
                     raise DenseIndexerError(
-                        f"vectors[{vector_index}][{value_index}] "
-                        "must be finite."
+                        f"vectors[{vector_index}][{value_index}] " "must be finite."
                     )

@@ -19,7 +19,7 @@ from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.exceptions import OutputParserException
 from langchain_openai import ChatOpenAI
 
-from tools import TOOLS
+
 
 import requests
 from tenacity import (
@@ -28,6 +28,8 @@ from tenacity import (
     wait_exponential,
     retry_if_exception_type,
 )
+
+from agents.terminal.tools import TOOLS
 
 
 load_dotenv()

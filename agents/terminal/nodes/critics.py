@@ -1,10 +1,8 @@
-from critics.context_builder import (
-    build_critic_context,
-)
-from critics.integration import build_critic_runtime_event
-from critics.models import CriticDecision, CriticOutput
-from critics.validator import validate_critic_output
-from prompts.critics_prompt import TERMINAL_CRITIC_PROMPT
+from agents.terminal.critics.context_builder import build_critic_context
+from agents.terminal.critics.integration import build_critic_runtime_event
+from agents.terminal.critics.models import CriticDecision, CriticOutput
+from agents.terminal.critics.validator import validate_critic_output
+from agents.terminal.prompts.critics_prompt import TERMINAL_CRITIC_PROMPT
 from llm.llmclient import call_nvidia
 
 
@@ -25,26 +23,14 @@ def build_goal_completion_correction(
     rather than the completion facts.
     """
 
-    if any(
-        reason.startswith("ADMISSION")
-        for reason in rejection
-    ):
-        reasons = "\n".join(
-            f"- {reason}"
-            for reason in rejection
-        )
+    if any(reason.startswith("ADMISSION") for reason in rejection):
+        reasons = "\n".join(f"- {reason}" for reason in rejection)
 
         return (
-            "\n\n"
-            + "=" * 57
-            + "\nDECISION ADMISSION CORRECTION\n"
-            + "=" * 57
-            + "\n\n"
+            "\n\n" + "=" * 57 + "\nDECISION ADMISSION CORRECTION\n" + "=" * 57 + "\n\n"
             "A previous decision could not be applied to "
             "authoritative runtime state.\n\n"
-            "Admission failures:\n"
-            + reasons
-            + "\n\n"
+            "Admission failures:\n" + reasons + "\n\n"
             "Re-read the TASK PLAN SUMMARY. Every target_task_id "
             "must be an existing task ID, TASK_COMPLETED and "
             "RETRY_TASK targets must have a status the decision "
@@ -56,22 +42,13 @@ def build_goal_completion_correction(
             "Do not repeat a decision that failed admission."
         )
 
-    reasons = "\n".join(
-        f"- {reason}"
-        for reason in rejection
-    )
+    reasons = "\n".join(f"- {reason}" for reason in rejection)
 
     return (
-        "\n\n"
-        + "=" * 57
-        + "\nGOAL COMPLETION CORRECTION\n"
-        + "=" * 57
-        + "\n\n"
+        "\n\n" + "=" * 57 + "\nGOAL COMPLETION CORRECTION\n" + "=" * 57 + "\n\n"
         "A previous GOAL_COMPLETED decision for this runtime was "
         "refused by deterministic runtime verification.\n\n"
-        "Refusal reasons:\n"
-        + reasons
-        + "\n\n"
+        "Refusal reasons:\n" + reasons + "\n\n"
         "If these unresolved facts do not affect the user's goal, "
         "state that explicitly and justify it with concrete "
         "evidence for every unresolved objective.\n\n"
@@ -85,7 +62,7 @@ def build_goal_completion_correction(
     )
 
 
-async def terminal_critic_node(state):    
+async def terminal_critic_node(state):
     """
     Evaluate the current task objective and produce a
     structured CriticOutput.
@@ -101,48 +78,30 @@ async def terminal_critic_node(state):
     )
 
     print("\n----- OVERALL GOAL -----")
-    print(
-        critic_context.overall_goal
-    )
+    print(critic_context.overall_goal)
 
     print("\n----- TASK PLAN SUMMARY -----")
-    print(
-        critic_context.task_plan_summary
-    )
+    print(critic_context.task_plan_summary)
 
     print("\n----- PLAN EXECUTION OUTCOME -----")
-    print(
-        critic_context.plan_execution_outcome
-    )
+    print(critic_context.plan_execution_outcome)
 
     print("\n----- CURRENT EXECUTION SITUATION -----")
-    print(
-        critic_context.current_objective
-    )
+    print(critic_context.current_objective)
 
     print("\n----- REMAINING OBJECTIVES -----")
-    print(
-        critic_context.remaining_objectives
-    )
+    print(critic_context.remaining_objectives)
 
     print("\n----- EXECUTION SUMMARY -----")
-    print(
-        critic_context.execution_summary
-    )
+    print(critic_context.execution_summary)
 
     print("\n----- ACTIVE MEMORY -----")
-    print(
-        critic_context.active_memory
-    )
+    print(critic_context.active_memory)
 
     print("\n----- ARTIFACT CATALOG -----")
-    print(
-        critic_context.artifact_catalog
-    )
+    print(critic_context.artifact_catalog)
 
-    print(
-        "\n========== END CRITIC INPUT =========="
-    )
+    print("\n========== END CRITIC INPUT ==========")
 
     prompt = TERMINAL_CRITIC_PROMPT.format(
         **critic_context.model_dump(),
@@ -180,12 +139,8 @@ async def terminal_critic_node(state):
             critic_output,
         )
     except ValueError as exc:
-        print(
-            "\n========== CRITIC DECISION REFUSED (ADMISSION) =========="
-        )
-        print(
-            str(exc)
-        )
+        print("\n========== CRITIC DECISION REFUSED (ADMISSION) ==========")
+        print(str(exc))
 
         rejection_reasons = [
             "ADMISSION: The decision failed structural "
@@ -203,14 +158,10 @@ async def terminal_critic_node(state):
         }
 
     print("\n========== CRITIC ==========")
-    print(
-        critic_output.model_dump()
-    )
+    print(critic_output.model_dump())
 
     print("\n========== CRITIC RUNTIME EVENT ==========")
-    print(
-        runtime_event
-    )
+    print(runtime_event)
 
     # ------------------------------------------------------
     # A goal-completion correction stays relevant only while the
@@ -223,8 +174,7 @@ async def terminal_critic_node(state):
         "critic_runtime_event": runtime_event,
         "critic_rejection": (
             state.get("critic_rejection")
-            if critic_output.decision
-            == CriticDecision.GOAL_COMPLETED
+            if critic_output.decision == CriticDecision.GOAL_COMPLETED
             else None
         ),
     }

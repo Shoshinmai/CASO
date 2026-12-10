@@ -18,18 +18,24 @@ class DeterministicSearchDocumentBuilder:
     - access an index,
     - mutate EvidenceRecord.
     """
+
     def __init__(
         self,
         *,
         max_chunk_chars: int = 6_000,
+        max_total_searchable_chars: int = 48_000,
     ) -> None:
         if max_chunk_chars < 128:
+            raise ValueError("max_chunk_chars must be at least 128.")
+
+        if max_total_searchable_chars < max_chunk_chars:
             raise ValueError(
-                "max_chunk_chars must be at least 128."
+                "max_total_searchable_chars must be at least max_chunk_chars."
             )
 
         self.max_chunk_chars = max_chunk_chars
-    
+        self.max_total_searchable_chars = max_total_searchable_chars
+
     def build(
         self,
         *,
@@ -39,36 +45,59 @@ class DeterministicSearchDocumentBuilder:
         if not thread_id:
             raise ValueError("thread_id cannot be empty.")
 
+        if evidence.provenance.metadata.get("result_state") == "empty":
+            return []
+
         prefix, body = self._build_search_text(evidence)
 
         if not body.strip():
-            raise ValueError(
-                "Evidence does not contain searchable content."
-            )
+            return []
 
-        available_body_chars = (
-            self.max_chunk_chars - len(prefix) - 2
-        )
+        prefix_overhead = len(prefix) + 2
+        available_body_chars = self.max_chunk_chars - prefix_overhead
 
         if available_body_chars < 1:
-            raise ValueError(
-                "The source-tool prefix exceeds max_chunk_chars."
-            )
+            raise ValueError("The source-tool prefix exceeds max_chunk_chars.")
 
         chunks = self._split_text(
             body,
             max_chars=available_body_chars,
         )
 
-        if not chunks:
-            raise ValueError(
-                "Evidence did not produce any searchable chunks."
+        selected_chunks: list[str] = []
+        remaining_chars = self.max_total_searchable_chars
+        truncated = False
+
+        for chunk in chunks:
+            body_budget = min(
+                available_body_chars,
+                remaining_chars - prefix_overhead,
             )
+
+            if body_budget <= 0:
+                truncated = True
+                break
+
+            selected = chunk[:body_budget]
+
+            if not selected.strip():
+                truncated = True
+                break
+
+            selected_chunks.append(selected)
+            remaining_chars -= len(prefix) + 2 + len(selected)
+
+            if len(selected) < len(chunk):
+                truncated = True
+                break
+
+        if len(selected_chunks) < len(chunks):
+            truncated = True
 
         base_metadata = self._build_metadata(evidence)
         documents: list[SearchDocument] = []
 
-        for index, chunk in enumerate(chunks):
+        for index, chunk in enumerate(selected_chunks):
             chunk_id = str(index)
 
             document_id = self._build_document_id(
@@ -80,7 +109,11 @@ class DeterministicSearchDocumentBuilder:
             metadata = {
                 **base_metadata,
                 "chunk_index": index,
-                "chunk_count": len(chunks),
+                "chunk_count": len(selected_chunks),
+                "search_projection": {
+                    "max_total_searchable_chars": (self.max_total_searchable_chars),
+                    "truncated": truncated,
+                },
             }
 
             documents.append(
@@ -105,11 +138,7 @@ class DeterministicSearchDocumentBuilder:
         evidence_id: str,
         chunk_id: str,
     ) -> str:
-        canonical = (
-            f"{thread_id}:"
-            f"{evidence_id}:"
-            f"{chunk_id}"
-        )
+        canonical = f"{thread_id}:" f"{evidence_id}:" f"{chunk_id}"
 
         return hashlib.sha256(
             canonical.encode("utf-8"),
@@ -135,9 +164,7 @@ class DeterministicSearchDocumentBuilder:
         self,
         evidence: EvidenceRecord,
     ) -> tuple[str, str]:
-        prefix = (
-            f"Source Tool:\n{evidence.provenance.tool_name}"
-        )
+        prefix = f"Source Tool:\n{evidence.provenance.tool_name}"
 
         sections: list[str] = []
 
@@ -174,15 +201,9 @@ class DeterministicSearchDocumentBuilder:
             content = evidence.content.strip()
 
             if content:
-                sections.append(
-                    f"Evidence:\n{content}"
-                )
+                sections.append(f"Evidence:\n{content}")
 
-        body = "\n\n".join(
-            section
-            for section in sections
-            if section.strip()
-        )
+        body = "\n\n".join(section for section in sections if section.strip())
         return prefix, body
 
     @staticmethod
@@ -235,11 +256,7 @@ class DeterministicSearchDocumentBuilder:
             "Resources:",
         ]
 
-        lines.extend(
-            f"- {resource}"
-            for resource in resource_refs
-            if resource.strip()
-        )
+        lines.extend(f"- {resource}" for resource in resource_refs if resource.strip())
 
         return "\n".join(lines)
 
@@ -424,7 +441,7 @@ class DeterministicSearchDocumentBuilder:
             sections.append(
                 "\n".join(lines),
             )
-    
+
     def _split_text(
         self,
         text: str,

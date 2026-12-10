@@ -33,8 +33,14 @@ def build_agentic_loop_evidence(
 
     payload = _json_compatible(raw_result)
 
+    result_state = (
+        "empty"
+        if _is_empty_payload(payload)
+        else "non_empty"
+    )
+
     if isinstance(raw_result, str):
-        content = raw_result.strip() or "(empty tool result)"
+        content = raw_result.strip()
     else:
         content = json.dumps(
             payload,
@@ -69,6 +75,7 @@ def build_agentic_loop_evidence(
                 "artifact_storage_status": (
                     tool_result.storage_status.value
                 ),
+                "result_state": result_state,
             },
         ),
         resource_refs=_extract_resource_refs(
@@ -190,3 +197,17 @@ def _extract_resource_refs(
             )
 
     return list(dict.fromkeys(candidates))
+
+def _is_empty_payload(value: Any) -> bool:
+    """Classify genuinely empty top-level capability results."""
+
+    if value is None:
+        return True
+
+    if isinstance(value, str):
+        return not value.strip()
+
+    if isinstance(value, (dict, list, tuple)):
+        return len(value) == 0
+
+    return False

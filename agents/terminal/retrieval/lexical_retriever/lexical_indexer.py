@@ -72,7 +72,9 @@ class LexicalIndexer:
         )
 
         if not isinstance(evidence_records, list):
-            raise TypeError("evidence_records must be a list.")  # pyright: ignore[reportUnreachable]
+            raise TypeError(
+                "evidence_records must be a list."
+            )  # pyright: ignore[reportUnreachable]
 
         if not evidence_records:
             return LexicalIndexingResult(
@@ -82,9 +84,7 @@ class LexicalIndexer:
 
         for index, evidence in enumerate(evidence_records):
             if not isinstance(evidence, EvidenceRecord):
-                raise TypeError(
-                    f"evidence_records[{index}] must be an EvidenceRecord."
-                )
+                raise TypeError(f"evidence_records[{index}] must be an EvidenceRecord.")
 
         documents: list[SearchDocument] = []
 
@@ -100,16 +100,12 @@ class LexicalIndexer:
                 )
 
             if not projected_documents:
-                raise LexicalIndexerError(
-                    "An EvidenceRecord produced no SearchDocuments: "
-                    f"{evidence.evidence_id}"
-                )
+                continue
 
             for document in projected_documents:
                 if not isinstance(document, SearchDocument):
                     raise LexicalIndexerError(
-                        "SearchDocumentBuilder returned an invalid "
-                        "document type."
+                        "SearchDocumentBuilder returned an invalid " "document type."
                     )
 
                 if document.evidence_id != evidence.evidence_id:
@@ -127,6 +123,12 @@ class LexicalIndexer:
                 documents.append(document)
 
         self._validate_document_ids(documents)
+        
+        if not documents:
+            return LexicalIndexingResult(
+                evidence_count=len(evidence_records),
+                document_count=0,
+            )
 
         lexical_index = self.lexical_index_factory(workspace_root)
 
@@ -148,20 +150,14 @@ class LexicalIndexer:
         if not isinstance(thread_id, str) or not thread_id.strip():
             raise ValueError("thread_id cannot be empty.")
 
-        if (
-            workspace_root is None
-            or not str(workspace_root).strip()
-        ):
+        if workspace_root is None or not str(workspace_root).strip():
             raise ValueError("workspace_root cannot be empty.")
 
     @staticmethod
     def _validate_document_ids(
         documents: list[SearchDocument],
     ) -> None:
-        document_ids = [
-            document.document_id
-            for document in documents
-        ]
+        document_ids = [document.document_id for document in documents]
 
         if len(document_ids) != len(set(document_ids)):
             raise LexicalIndexerError(

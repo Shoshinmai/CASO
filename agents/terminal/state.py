@@ -3,30 +3,19 @@ from typing import Annotated, Any, Literal, Optional, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
-from critics.integration import CriticRuntimeEvent
-from critics.models import CriticOutput
-from models import (
-    ActiveTaskMemory,
-    ArtifactReference,
-    EphemeralExecutionState,
-    ExecutionMemory,
-    ObservationInput,
-    PersistentMemory,
-    PlanningOutput,
-    TaskContext,
-    ThreadMemory,
-)
-from observer.agentic_loop_observation_models import ObservationRecord, ToolResultRecord
-from output.models import AgentOutput
-from result_processing.models import RuntimeProcessingResult
-from runtime.models import RuntimeState
-from runtime.agentic_loop_critic_models import (
-    CriticConsultationState,
-)
-from runtime.agentic_loop_models import AgenticLoopDecision, AgenticLoopResult
-from runtime.plan_execution_outcome import PlanExecutionOutcome
-from task_executor.models import ExecutionWorkflow
-from task_plan.models import TaskPlan
+from agents.terminal.agentic_loop.agentic_loop_critic_models import CriticConsultationState
+from agents.terminal.agentic_loop.agentic_loop_models import AgenticLoopDecision, AgenticLoopResult
+from agents.terminal.critics.integration import CriticRuntimeEvent
+from agents.terminal.critics.models import CriticOutput
+from agents.terminal.models import ActiveTaskMemory, ArtifactReference, EphemeralExecutionState, ExecutionMemory, ObservationInput, PersistentMemory, PlanningOutput, TaskContext, ThreadMemory
+from agents.terminal.observer.agentic_loop_observation_models import ObservationRecord, ToolResultRecord
+from agents.terminal.output.models import AgentOutput
+from agents.terminal.result_processing.models import RuntimeProcessingResult
+from agents.terminal.runtime.models import RuntimeState
+from agents.terminal.runtime.plan_execution_outcome import PlanExecutionOutcome
+from agents.terminal.task_executor.models import ExecutionWorkflow
+from agents.terminal.task_plan.models import TaskPlan
+
 
 
 class TerminalState(TypedDict):

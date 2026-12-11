@@ -1,0 +1,2359 @@
+ok i get it but how exactly are you going to evaluate it.
+
+I'll evaluate it through a controlled offline experiment using real Terminal Agent evidence, not by simply checking whether retrieval returns something.
+
+The central question is:
+
+Given a question and a collection of stored EvidenceRecords, can dense, lexical, and hybrid retrieval find the evidence that actually answers the question, and how well do they rank it?
+
+Here's exactly how I would do it.
+
+1. Build a small, realistic evaluation dataset
+First, we need a collection of actual EvidenceRecords from the Terminal Agent's evidence system.
+
+For example, imagine our evidence store contains:
+
+Evidence ID
+
+Content
+
+E001
+
+Dense retriever implementation and embedding generation
+
+E002
+
+Lexical retriever implementation using BM25
+
+E003
+
+Hybrid retriever implementation and RRF fusion
+
+E004
+
+Error encountered during terminal execution
+
+E005
+
+Explanation of EvidenceStore persistence
+
+We then create questions that represent actual information needs.
+
+Example evaluation queries
+
+Semantic query
+Question: How does the Terminal Agent convert stored evidence into vector representations?
+
+Relevant evidence: E001
+
+Exact-match query
+Question: Where is BM25 implemented?
+
+Relevant evidence: E002
+
+Mixed query
+Question: How does hybrid retrieval combine semantic and keyword search results?
+
+Relevant evidence: E002, E003
+
+Error investigation
+Question: What caused the terminal execution failure?
+
+Relevant evidence: E004
+
+Scoped query
+Question: Find evidence related to a particular resource or tool execution.
+
+Relevant evidence: determined from the requested scope.
+
+These are illustrative examples. We'll derive the actual queries from the evidence and implementation in the repository.
+
+Important: We must identify the relevant Evidence IDs independently of the retrievers. Otherwise, we risk evaluating a retriever against its own answers.
+
+2. Create ground-truth relevance judgments
+This is the most important part.
+
+For every query, we create a mapping to the Evidence IDs that genuinely contain relevant information.
+
+For example:
+
+Query
+
+Relevant Evidence IDs
+
+Q1
+
+E001
+
+Q2
+
+E002
+
+Q3
+
+E002, E003
+
+Q4
+
+E004
+
+We can also use graded relevance:
+
+2: Directly answers the question.
+
+1: Contains useful supporting information.
+
+0: Irrelevant.
+
+This lets us distinguish between evidence that directly answers a question and evidence that merely mentions a related topic.
+
+We should manually review these judgments before running the experiment.
+
+3. Run three retrieval approaches against identical inputs
+Now we run the same query against three configurations.
+
+Experiment A — Dense retrieval
+
+Query → Dense retriever → Top-K Evidence
+Experiment B — Lexical retrieval
+
+Query → Lexical retriever → Top-K Evidence
+Experiment C — Hybrid retrieval
+
+Query
+
+Dense
+Lexical
+RRF fusion
+Top-K Evidence
+All three receive:
+
+The same evidence corpus.
+
+The same query.
+
+The same thread ID and scope.
+
+The same requested K.
+
+The same relevance judgments.
+
+That makes the comparison fair.
+
+4. Calculate retrieval quality
+I would use four primary measurements.
+
+A. Recall@K — Did we retrieve the relevant evidence?
+Suppose Q3 has two relevant records: E002 and E003.
+
+Hybrid retrieval returns:
+
+[E003, E005, E002, E001, E004]
+
+Both relevant records were retrieved in the top five.
+
+R
+e
+c
+a
+l
+l
+@
+5
+=
+2
+2
+=
+1.0
+Recall@5= 
+2
+2
+​
+ =1.0
+100% Recall@5
+If only E003 appeared:
+
+R
+e
+c
+a
+l
+l
+@
+5
+=
+1
+2
+=
+0.5
+Recall@5= 
+2
+1
+​
+ =0.5
+Recall tells us how much of the relevant evidence we managed to retrieve.
+
+B. Precision@K — How much of what we retrieved was relevant?
+For the same result:
+
+P
+r
+e
+c
+i
+s
+i
+o
+n
+@
+5
+=
+2
+5
+=
+0.4
+Precision@5= 
+5
+2
+​
+ =0.4
+40% Precision@5
+This tells us that three of the five retrieved records were irrelevant to the query.
+
+High recall with very low precision means we're finding the answer but also bringing back too much unnecessary information.
+
+C. MRR — How high did the first relevant result appear?
+Suppose the first relevant result is ranked third.
+
+R
+R
+=
+1
+3
+=
+0.333
+RR= 
+3
+1
+​
+ =0.333
+We calculate this for every query and average the results to obtain Mean Reciprocal Rank (MRR).
+
+This measures whether the most useful evidence appears near the top.
+
+D. NDCG@K — Are the most relevant results ranked appropriately?
+This becomes useful when we assign graded relevance (0, 1, 2).
+
+It rewards placing directly relevant evidence above merely supporting evidence.
+
+My recommendation: use Recall@5, Precision@5, MRR, and NDCG@5 as the primary quality metrics. Also report Recall@10 and Precision@10 to understand the effect of a larger retrieval window.
+
+5. Measure operational performance
+Retrieval quality isn't the only concern. We also need to understand its operational cost.
+
+Measurement
+
+What it tells us
+
+Average latency
+
+How long retrieval takes
+
+P50/P95 latency
+
+Typical and slow retrieval behavior
+
+Empty-result rate
+
+How often retrieval finds nothing
+
+Redundancy
+
+How much overlapping or repetitive evidence is returned
+
+Scope leakage
+
+Whether evidence from another thread/resource appears
+
+Failure rate
+
+How often retrieval fails
+
+For latency, I would separate cold-start/index initialization from warm retrieval so we don't confuse index loading time with query execution time.
+
+For scope leakage, even one out-of-scope EvidenceRecord is a serious correctness failure, regardless of the average retrieval score.
+
+6. Analyze the results
+Imagine we get the following illustrative results:
+
+Hypothetical numbers only — not actual Terminal Agent measurements.
+
+Metric
+
+Dense
+
+Lexical
+
+Hybrid
+
+Recall@5
+
+0.72
+
+0.65
+
+0.88
+
+Precision@5
+
+0.60
+
+0.70
+
+0.76
+
+MRR
+
+0.68
+
+0.74
+
+0.85
+
+NDCG@5
+
+0.71
+
+0.73
+
+0.86
+
+Illustrative Recall@5 comparison, not measured project results.
+
+0
+0.25
+0.5
+0.75
+1
+Dense
+Lexical
+Hybrid
+Dense: Recall@5 0.7
+Lexical: Recall@5 0.7
+Hybrid: Recall@5 0.9
+We would then inspect the individual queries, not just the aggregate numbers.
+
+For example:
+
+Dense performs well on semantic questions.
+
+Lexical performs well on exact filenames, symbols, and error messages.
+
+Hybrid performs well across both categories.
+
+But perhaps hybrid performs poorly on exact error codes. That would be a concrete failure worth investigating.
+
+We should not immediately add reranking just because one metric is lower than expected. First, identify why the failure occurs.
+
+7. Prevent misleading evaluation
+There are a few rules I'd enforce:
+
+Fixed evaluation corpus: all approaches use the same evidence snapshot.
+
+Independent ground truth: relevant evidence is labeled before seeing retrieval results.
+
+Development and held-out queries: use development queries to investigate or tune, then evaluate the final configuration on unseen queries.
+
+Per-query reporting: aggregate metrics must not hide individual failures.
+
+Reproducibility: save the query set, relevance labels, retrieval configuration, K, and results for every run.
+
+This is especially important because we don't want to optimize the retriever against a tiny dataset and mistakenly conclude that it generalizes.
+
+What I would actually build for R1.6
+I would keep the evaluation system separate from the production retrieval system.
+
+Proposed evaluation architecture
+
+Evaluation Dataset
+
+Evidence snapshot + queries + relevance judgments
+
+Evaluation Runner
+
+Runs dense, lexical, and hybrid retrieval with identical inputs
+
+Dense
+
+Lexical
+
+Hybrid
+
+Metrics Calculator
+
+Recall, Precision, MRR, NDCG, latency, scope isolation
+
+Evaluation Report
+
+Comparisons, per-query failures, and recommendations
+
+I would make the runner deterministic and avoid LLM-based judging in the initial evaluation. We already have Evidence IDs, so relevance can be measured directly against the ground-truth labels. Human review is appropriate when assigning those labels, not when calculating the metrics.
+
+My proposed first step
+Before writing the runner, I want to inspect the actual EvidenceRecord, SearchDocument, and retrieval query/result models in the current branch.
+
+The first deliverable should be an evaluation dataset schema that fits the existing retrieval contracts, rather than inventing another evidence representation.
+
+Once that is settled, we can implement R1.6-A and build the evaluation pipeline around it.
+
+
+
+
+
+but rather than evaluating it now, wouldn't it be better if we evaluate it after integration, then i can use langsmith for evaluation if possible.
+
+Yes — I think evaluating after integration is the better approach for our current stage, especially if we plan to use LangSmith.
+
+There is an important distinction, though: we should not confuse deferring the full retrieval-quality evaluation with skipping validation of the retrieval components.
+
+Our R1.5 work has already established that the dense, lexical, and hybrid components compose correctly under the tested conditions. What it has not established is whether hybrid retrieval consistently finds the most useful evidence for real Terminal Agent tasks.
+
+LangSmith can help us evaluate that in a more realistic environment, once retrieval is integrated into the agent's workflow.
+
+How I would adjust R1.6
+I would split evaluation into two levels:
+
+1. Integration validation — before R1.7
+Keep this lightweight. We should verify:
+
+Dense, lexical, and hybrid retrieval work through the intended agent-facing interface.
+
+Evidence IDs resolve to authoritative EvidenceRecords.
+
+Thread, resource, and tool scoping are respected.
+
+Empty results and retrieval failures are handled correctly.
+
+Retrieval does not corrupt or unexpectedly mutate active memory.
+
+The integration doesn't introduce unacceptable latency.
+
+These are engineering correctness checks, not a full retrieval benchmark. We should retain deterministic tests for these.
+
+2. Retrieval quality evaluation — after integration
+This is where LangSmith becomes valuable.
+
+LangSmith supports both offline evaluation using curated datasets and online evaluation using execution traces. It also supports custom Python evaluators, experiment comparisons, and evaluation of intermediate agent steps. It is framework-agnostic, so we don't need to migrate Terminal Agent to LangChain or LangGraph to use it. 
+
+GitHub
++2
+
+For Terminal Agent, I would use it to evaluate:
+
+Evaluation target
+
+What we measure
+
+Retrieval relevance
+
+Did the retriever return useful EvidenceRecords?
+
+Retrieval ranking
+
+Were the most relevant records ranked near the top?
+
+Context usefulness
+
+Did retrieved evidence actually help the agent?
+
+Evidence grounding
+
+Did the agent's conclusions agree with retrieved evidence?
+
+Task effectiveness
+
+Did retrieval help the agent complete its objective?
+
+Operational behavior
+
+Latency, empty retrievals, failures, and unnecessary retrievals
+
+An important point: we should evaluate retrieval separately from the agent's final answer. Otherwise, a good answer might hide poor retrieval, or poor reasoning might make good retrieval look bad.
+
+Proposed LangSmith workflow
+Instrument retrieval during integration
+
+Record the retrieval query, filters, thread ID, returned Evidence IDs, ranks, retrieval source, latency, and errors as part of the agent trace.
+
+Collect realistic execution traces
+
+Run Terminal Agent on representative tasks. Identify successful retrievals, irrelevant results, missing evidence, and failed retrieval attempts.
+
+Build a reviewed evaluation dataset
+
+Select representative traces and manually establish which EvidenceRecords were relevant. Use these as ground-truth judgments.
+
+Run offline experiments
+
+Compare dense-only, lexical-only, and hybrid retrieval against the same dataset and corpus snapshot. Measure Recall@K, Precision@K, MRR, and NDCG.
+
+Enable online evaluation
+
+Monitor real agent traces for retrieval quality issues, unexpected behavior, and regressions. Convert interesting failures into additional offline evaluation examples.
+
+This offline/online feedback loop is an established LangSmith workflow. 
+
+GitHub
++2
+
+My recommendation for our roadmap
+I would make one adjustment:
+
+Phase
+
+Responsibility
+
+R1.5
+
+Retrieval components and composition — complete
+
+R1.6
+
+Narrow agent-facing integration
+
+R1.7
+
+LangSmith-based retrieval and agent evaluation
+
+Later
+
+Improve retrieval based on measured failure patterns
+
+This is a proposed sequencing change, not an implementation already recorded in the design report.
+
+One architectural constraint: LangSmith should remain an evaluation and observability layer. It should not become a dependency of the retrieval implementation or influence retrieval decisions at runtime.
+
+Also, we don't need to introduce LangChain just to use LangSmith.
+
+My recommendation is to defer the full R1.6 evaluation work until after integration, retain the necessary correctness tests, and use LangSmith for the larger evaluation. That way, we're measuring retrieval in the context where it will actually be used, rather than optimizing an isolated component against an artificial workload.
+
+We should first settle the integration boundary and what retrieval information the agent exposes to tracing. That will determine how cleanly we can evaluate it later.
+
+
+
+
+
+ok go ahead and let's start with the 1.6 design then.
+
+Let's begin with R1.6 — Agent-Facing Retrieval Integration Design.
+
+I inspected the current design report and the relevant implementation on domain-expansion/knowledge-and-self-improvement-design. There is an important roadmap change to make before implementation.
+
+The current report still defines R1.6 as retrieval evaluation and R1.7 as integration. Based on our latest decision, I recommend swapping those responsibilities:
+
+Phase
+
+Revised responsibility
+
+R1.5
+
+Retrieval components and composition — complete
+
+R1.6
+
+Agent-facing retrieval integration
+
+R1.7
+
+LangSmith-based retrieval and agent evaluation
+
+Let's design R1.6 without introducing unnecessary changes to the existing runtime.
+
+1. Current architecture: what we already have
+The most important discovery is that Evidence retention already exists, but retrieval is not connected to the agent's decision-making workflow.
+
+The current implementation has these pieces:
+
+Existing Evidence ingestion
+
+Capability execution
+retain_agentic_loop_evidence()
+
+SQLite EvidenceStore
+
+Authoritative EvidenceRecords
+
+Existing retrieval subsystem — independently implemented
+
+DenseIndexer
+
+LanceDB
+
+LexicalIndexer
+
+SQLite FTS5
+
+DenseSemanticRetriever + LexicalRetriever
+HybridEvidenceRetriever + RRF
+The indexers and retrievers are not yet wired into the capability execution path.
+
+I verified this against:
+
+agents/terminal/agentic_loop/evidence.py
+
+agents/terminal/agentic_loop/agentic_loop_operations.py
+
+agents/terminal/retrieval/contracts.py
+
+agents/terminal/retrieval/dense_retriever/dense_semantic_retriever.py
+
+agents/terminal/retrieval/lexical_retriever/lexical_retriever.py
+
+agents/terminal/retrieval/hybrid_retriever.py
+
+There is another important detail: agents/terminal/tools/__init__.py currently registers search_artifact and read_artifact, but no Evidence retrieval capability.
+
+Artifact retrieval and Evidence retrieval are different responsibilities. We should preserve that distinction.
+
+2. R1.6 objective
+The objective should be:
+
+Enable the Terminal Agent to retrieve previously retained, relevant EvidenceRecords during an investigation and use the retrieved information in its subsequent reasoning.
+
+This means connecting three boundaries:
+
+Ingestion: newly retained Evidence becomes searchable.
+
+Retrieval: the existing retrieval subsystem becomes accessible through an agent-facing interface.
+
+Execution context: retrieval operates within the correct workspace and thread scope.
+
+The intended architecture:
+
+Terminal Agent
+
+Agentic loop / capability selection
+
+Agent-facing Evidence Retrieval interface
+
+Accepts a query and deterministic filters; receives execution scope from the runtime.
+
+HybridEvidenceRetriever
+
+Dense retriever
+Lexical retriever
+Authoritative EvidenceStore
+
+Resolves the retrieved evidence IDs
+
+Evidence ingestion and indexing
+
+New Evidence → SearchDocumentBuilder → DenseIndexer + LexicalIndexer
+
+3. Proposed R1.6 work breakdown
+I suggest dividing the phase into six smaller stages.
+
+R1.6-A — Retrieval integration architecture
+Define the integration contracts and dependency boundaries.
+
+Responsibilities:
+
+Define how the retrieval service is constructed.
+
+Define workspace and thread scope propagation.
+
+Define the indexing lifecycle.
+
+Define retrieval error handling.
+
+Define what the agent receives from retrieval.
+
+Deliverable: a stable integration design before production code changes.
+
+R1.6-B — Evidence indexing integration
+Currently, retain_agentic_loop_evidence() persists EvidenceRecords, but it doesn't invoke either indexer.
+
+We need to connect:
+
+EvidenceRecord
+      |
+      v
+EvidenceStore.add()
+      |
+      v
+DeterministicSearchDocumentBuilder
+      |
+      +--------------------+
+      |                    |
+      v                    v
+DenseIndexer          LexicalIndexer
+      |                    |
+      v                    v
+   LanceDB              SQLite FTS5
+Important requirements:
+
+EvidenceStore remains authoritative.
+
+Both indexers receive the same EvidenceRecord.
+
+Indexing must be idempotent.
+
+An indexing failure must not falsely change the outcome of a successful capability execution.
+
+Partial indexing failures must remain observable.
+
+Existing EvidenceRecords must not become permanently invisible merely because they were retained before indexing was connected.
+
+One issue we need to resolve here: existing EvidenceStore supports thread-scoped listing, but doesn't currently expose pagination. We need a deliberate backfill strategy rather than silently assuming every existing record is indexed.
+
+R1.6-C — Retrieval service construction
+Create the composition boundary for the existing components.
+
+Conceptually:
+
+retrieval_service = create_retrieval_service(
+    workspace_root=workspace_root,
+    evidence_store=evidence_store,
+)
+
+It should construct:
+
+Qwen3EmbeddingProvider
+
+DeterministicSearchDocumentBuilder
+
+DenseSemanticRetriever
+
+LexicalRetriever
+
+HybridEvidenceRetriever
+
+The existing implementations should be reused.
+
+We should not duplicate retrieval logic or introduce a second retrieval implementation.
+
+R1.6-D — Agent-facing retrieval capability
+My initial recommendation is to expose retrieval as an explicit capability, rather than automatically injecting retrieved information into every LLM call.
+
+For example, conceptually:
+
+retrieve_evidence(
+    query,
+    resource_refs,
+    tool_name,
+    limit
+)
+The agent can decide when it needs previously retained information and issue a retrieval request.
+
+However:
+
+thread_id must come from the current execution context, not an LLM-supplied argument.
+
+workspace_root must come from the existing workspace context.
+
+The retrieval capability must not expose arbitrary cross-thread searches.
+
+It must not confuse Evidence IDs with artifact IDs.
+
+This fits the current capability-based agentic loop more naturally than introducing a new graph node.
+
+R1.6-E — Retrieval result contract
+We need to decide what the agent receives.
+
+The underlying retriever returns EvidenceRetrievalResult, containing ranked RetrievedEvidence objects with authoritative EvidenceRecords.
+
+But returning every complete EvidenceRecord could consume too much context.
+
+I propose that the agent-facing boundary preserve:
+
+Evidence ID
+
+Rank
+
+Retrieval source (dense, lexical, or hybrid)
+
+Retrieval score
+
+Relevant evidence content
+
+Provenance
+
+Resource references
+
+We should establish a bounded result representation without introducing the full Context Builder yet.
+
+R1.6-F — Integration tests and completion
+Tests should establish:
+
+Newly retained Evidence is indexed in both systems.
+
+Previously retained Evidence can be indexed through the backfill path.
+
+Retrieval returns authoritative EvidenceRecords.
+
+Thread and workspace isolation are preserved.
+
+Resource and tool filters are respected.
+
+The agent-facing capability invokes hybrid retrieval correctly.
+
+Retrieval failures do not corrupt successful capability execution.
+
+Indexing failures are observable and recoverable.
+
+Large retrieval results respect the output boundary.
+
+These are integration correctness tests, not retrieval-quality evaluation.
+
+4. What R1.6 explicitly will not implement
+I want to keep the scope controlled.
+
+Feature
+
+Decision
+
+Hybrid retrieval
+
+Reuse existing implementation
+
+Automatic retrieval before every reasoning call
+
+Deferred
+
+LLM-based retrieval trigger policy
+
+Deferred
+
+Context Builder
+
+Deferred
+
+Reranking
+
+Deferred
+
+Query rewriting
+
+Deferred
+
+MMR
+
+Deferred
+
+Multi-hop retrieval
+
+Deferred
+
+LangSmith evaluation
+
+R1.7
+
+Runtime graph redesign
+
+Not permitted for this work
+
+The distinction is important: R1.6 makes retrieval available to the agent; it does not attempt to make the agent's entire reasoning process retrieval-aware.
+
+5. Two architectural decisions to settle first
+Before implementation, I want to settle these because they influence the entire integration.
+
+Decision 1 — How should the agent access retrieval?
+
+
+A. Explicit retrieval capability (recommended)
+
+The agent calls retrieve_evidence when it determines that previously retained knowledge may help.
+
+
+B. Automatic retrieval
+
+The system retrieves evidence before each reasoning step and injects it into the agent's context.
+
+Decision 2 — How should indexing happen?
+
+
+A. Synchronous, best-effort indexing (recommended starting point)
+
+Index after Evidence persistence. Capture failures without changing the successful capability outcome.
+
+
+B. Background/queued indexing
+
+Persist Evidence first, then let a separate worker index it.
+
+My recommendation: choose A for both.
+
+An explicit retrieval capability gives us a clean way to observe when and why the agent retrieves information. Synchronous best-effort indexing is a simpler starting point than introducing a queue and worker lifecycle, provided indexing failures are recorded and can be retried.
+
+Current design status
+We now have a concrete initial R1.6 architecture, but this is not yet a locked design or a report update.
+
+Once we settle the two decisions above, we can finalize the contracts, module boundaries, failure semantics, and test plan. Then we should update terminal_agent_prototype_3_design.md to record the revised roadmap before starting implementation.
+
+
+
+
+
+
+1 selection
+okay i agree with both A option decision for now but before we move forward, clear few of my doubts.
+
+explain this issue more and tell me about pagination here.
+tell me what and who will decide what to store as evidence and is that implementation done?
+
+There are two separate things to understand here:
+
+Pagination is about retrieving all previously stored EvidenceRecords safely, so we can build or rebuild the search indexes without loading the entire database into memory.
+
+Evidence selection is about deciding which execution results deserve to be retained as evidence. Our current implementation does retain evidence, but it does not yet make sophisticated relevance or usefulness decisions.
+
+I'll explain both using the current code rather than assuming that these decisions have already been implemented.
+
+1. What is the pagination issue?
+First, let's distinguish two operations:
+
+Retrieval: Find the most relevant evidence for a query. This is what our dense, lexical, and hybrid retrievers do.
+
+Enumeration: Read all existing EvidenceRecords, in manageable batches. This is what we need for indexing and backfilling.
+
+Pagination concerns the second operation.
+
+What the current EvidenceStore supports
+I inspected agents/terminal/evidence/sqlite_store.py.
+
+Its list() method currently accepts:
+
+async def list(
+    self,
+    thread_id: str,
+    *,
+    resource_ref: str | None = None,
+    tool_name: str | None = None,
+    limit: int = 100,
+) -> list[EvidenceRecord]:
+
+It supports:
+
+Filtering by thread.
+
+Optional filtering by tool name.
+
+Optional filtering by resource reference.
+
+Limiting the number of returned records.
+
+But it does not support a continuation cursor or page offset.
+
+There is also a performance detail worth noting: the implementation currently calls SQLite's fetchall() before applying the resource-reference filter and the Python-side limit. So even though limit=100 is supplied, it can load substantially more than 100 database rows into memory.
+
+This means limit is a result cap, not proper database pagination.
+
+What proper pagination would look like
+Suppose a workspace has 2,500 EvidenceRecords.
+
+Instead of loading all 2,500 at once, we process batches:
+
+Backfill example
+
+Page 1
+
+Retrieve records 1–100 → build SearchDocuments → index them.
+
+Page 2
+
+Retrieve records 101–200 → build SearchDocuments → index them.
+
+Page 3
+
+Retrieve records 201–300 → build SearchDocuments → index them.
+
+Continue until no records remain.
+
+Illustrative batch sizes, not existing implementation settings.
+
+I recommend keyset pagination, rather than relying on SQL OFFSET.
+
+For example, we could use SQLite's rowid as an internal cursor:
+
+SELECT rowid, record_json
+FROM evidence_records
+WHERE thread_id = ?
+  AND rowid > ?
+  AND rowid <= ?
+ORDER BY rowid ASC
+LIMIT ?;
+
+Here:
+
+The first cursor starts at zero.
+
+The next cursor is the last row ID returned.
+
+The upper boundary is a high-water mark captured when backfilling starts.
+
+The batch size controls how many records we process at once.
+
+The high-water mark prevents newly arriving records from continually extending the backfill operation.
+
+We can also save the cursor so that if indexing fails halfway through, the process can resume.
+
+One more important point: our indexing operations should be idempotent. If we retry a batch, the same SearchDocuments should be upserted rather than duplicated. Our DeterministicSearchDocumentBuilder already generates IDs from the thread, evidence, and chunk identifiers, which gives us a useful foundation.
+
+My recommendation: introduce a paginated EvidenceStore interface for backfilling. We do not need to redesign the EvidenceStore itself.
+
+2. Who decides what gets stored as evidence?
+This is the more important architectural question.
+
+Let's first understand what the current implementation actually does.
+
+A. Current Agentic Loop implementation
+File: agents/terminal/agentic_loop/evidence.py
+
+The function build_agentic_loop_evidence() creates an EvidenceRecord from the original capability result.
+
+Its current rule is:
+
+if tool_result.outcome != ToolExecutionOutcome.RETURNED:
+    return None
+
+In other words:
+
+If a capability returns a result, it creates Evidence.
+
+If the capability raises an exception, it doesn't create Evidence through this path.
+
+If the capability wasn't executed, it doesn't create Evidence.
+
+After that, the code converts the original result into JSON-compatible content and constructs an EvidenceRecord.
+
+There is no LLM deciding whether that result is useful enough to retain.
+
+The retention decision is deterministic.
+
+B. What exactly gets stored?
+The current EvidenceRecord contains:
+
+Field
+
+Purpose
+
+evidence_id
+
+Unique evidence identifier
+
+content
+
+Original result represented as text
+
+structured_data
+
+Structured representation of the result
+
+provenance
+
+Information about where the result came from
+
+resource_refs
+
+Related resource identifiers
+
+artifact_ref
+
+Associated artifact identifier, if available
+
+For example, suppose search_files returns:
+
+{
+  "matches": [
+    {"path": "src/main.py"},
+    {"path": "src/config.py"}
+  ]
+}
+
+The current implementation stores the returned result as evidence and extracts the two file paths as resource references.
+
+However, it doesn't determine whether those files are actually relevant to the user's objective.
+
+It also doesn't evaluate whether the result contains meaningful information.
+
+For example, an empty result can still become an EvidenceRecord if the capability returned successfully.
+
+This is a significant distinction:
+
+Successful execution does not necessarily mean useful evidence.
+
+C. There is another evidence implementation
+I also inspected:
+
+agents/terminal/result_processing/processor.py
+
+This is the Prototype 3 result-processing pipeline.
+
+Its process_tool_result() function performs:
+
+Result normalization.
+
+Artifact policy evaluation.
+
+Observation formatting.
+
+Active-memory proposal generation.
+
+Evidence extraction.
+
+The evidence extraction step is:
+
+evidence = [extract_evidence(normalized)]
+
+And extract_evidence() in result_processing/evidence/extractor.py converts normalized facts, resources, execution information, and artifact metadata into an EvidenceRecord.
+
+Again, the extraction is deterministic. It doesn't ask an LLM whether the information should be retained.
+
+There is an important difference between these paths:
+
+Responsibility
+
+Agentic Loop
+
+Result Processing Pipeline
+
+Source
+
+Original capability result
+
+Normalized result
+
+Evidence construction
+
+build_agentic_loop_evidence()
+
+extract_evidence()
+
+Selection
+
+Successful returned result
+
+Each processed normalized result
+
+LLM decides retention?
+
+No
+
+No
+
+Persistence
+
+SQLite EvidenceStore
+
+Processor returns EvidenceRecord in RuntimeProcessingResult
+
+The second path's processor returns the evidence; it does not itself persist it to the SQLite EvidenceStore.
+
+D. What about the LLM memory condenser?
+You might wonder whether condense_memory() is responsible for deciding what becomes evidence.
+
+No. These are separate responsibilities.
+
+The memory condenser proposes updates to active memory, such as:
+
+Known facts.
+
+Discovered resources.
+
+Completed work.
+
+Unresolved needs.
+
+The EvidenceRecord is a more durable representation of observed information.
+
+The distinction is:
+
+Raw capability result
+
+What the tool actually returned.
+
+Evidence extraction
+
+Deterministic representation of observed information.
+
+Memory condensation
+
+LLM-generated proposal for immediately useful working memory.
+
+Evidence retention and active-memory updates are independent operations.
+
+3. Is evidence selection fully implemented?
+Partially implemented
+Let's separate the existing implementation from what is still missing.
+
+Capability
+
+Current status
+
+EvidenceRecord model
+
+Implemented
+
+Deterministic evidence construction
+
+Implemented
+
+Provenance and resource references
+
+Implemented
+
+Agentic Loop Evidence persistence
+
+Implemented
+
+Normalized-result evidence extraction
+
+Implemented
+
+Relevance-based evidence selection
+
+Not implemented
+
+Evidence usefulness/quality assessment
+
+Not implemented
+
+Deduplication across semantically equivalent results
+
+Not established
+
+Evidence retention/expiration policy
+
+Not established
+
+Evidence indexing after persistence
+
+Not integrated
+
+Paginated historical backfill
+
+Not implemented
+
+4. What should decide what becomes evidence?
+This is where I want to be careful.
+
+I would not immediately introduce another LLM call to judge every tool result. That could increase latency and cost substantially, and it could also discard useful raw information based on an incorrect judgment.
+
+Instead, I suggest we separate three decisions:
+
+1. Evidence eligibility — deterministic
+
+Determine whether a result is eligible for retention.
+
+For example:
+
+Was a capability actually executed?
+
+Did it return a usable result?
+
+Is the result empty, incomplete, or an execution error?
+
+Is the result already represented by an existing record?
+
+2. Evidence construction — deterministic
+
+Convert eligible information into an EvidenceRecord with reliable provenance and resource references.
+
+3. Evidence interpretation — higher-level reasoning
+
+Later, an LLM can derive findings, summaries, or relationships from retrieved evidence when needed.
+
+The original evidence should remain available so that derived interpretations can be traced back to their sources.
+
+I would keep these responsibilities separate.
+
+5. My recommendation before we finalize R1.6
+There is one architectural decision I think we should settle before proceeding:
+
+Should R1.6 retain every successfully returned capability result, or should it introduce a deterministic eligibility policy that filters out obviously useless results?
+
+My preference is the second, but with an important safeguard: do not discard potentially useful raw results merely because they are incomplete or difficult to interpret. Preserve their execution status and provenance so the retrieval and reasoning layers can make informed decisions later.
+
+We can design that policy without introducing an LLM-based evidence judge.
+
+Once we settle this, we'll know whether R1.6 needs only to connect indexing and retrieval, or also needs a small improvement to evidence ingestion.
+
+
+
+
+
+
+1 selection
+ok i agree on this and the pagination. so, should we add this in r1.6?
+
+Yes. I recommend including both in R1.6. They are directly related to making the existing evidence retrieval system reliable, rather than expanding its scope unnecessarily.
+
+I would incorporate them as two supporting workstreams:
+
+Revised R1.6 scope
+Workstream
+
+What it covers
+
+R1.6-A: Integration architecture
+
+Finalize contracts and integration boundaries.
+
+R1.6-B: Evidence ingestion and eligibility
+
+Introduce a conservative, deterministic policy for deciding which capability results become evidence.
+
+R1.6-C: Indexing integration
+
+Index newly persisted evidence in both dense and lexical indexes.
+
+R1.6-D: Historical backfill and pagination
+
+Add proper keyset pagination to EvidenceStore and use it to index existing evidence reliably.
+
+R1.6-E: Retrieval service
+
+Construct and expose the existing hybrid retrieval pipeline.
+
+R1.6-F: Agent-facing retrieval capability
+
+Allow the agent to explicitly retrieve relevant evidence.
+
+R1.6-G: Result contract and integration tests
+
+Return bounded, provenance-aware results and validate the complete integration.
+
+Two important design boundaries
+1. Evidence eligibility must not become an evidence usefulness judge.
+
+The policy should distinguish between:
+
+Useful returned results.
+
+Empty or no-match results.
+
+Incomplete results.
+
+Failed or exceptional executions.
+
+Results that are too large and need artifact-backed storage or bounded representation.
+
+We should preserve potentially useful incomplete results, including their execution status and provenance. We should not introduce an LLM call to judge every result.
+
+2. Pagination must support reliable historical indexing.
+
+Use keyset pagination with:
+
+Stable ordering.
+
+A high-water mark for each backfill run.
+
+A resumable cursor/checkpoint.
+
+Idempotent index upserts.
+
+This ensures that large evidence collections can be indexed without loading everything into memory or repeatedly processing the same records.
+
+What remains outside R1.6
+LLM-based evidence quality assessment.
+
+Semantic deduplication.
+
+Automatic retrieval before every reasoning step.
+
+Retrieval trigger policy.
+
+Reranking, query rewriting, MMR and multi-hop retrieval.
+
+LangSmith evaluation (R1.7).
+
+Runtime graph redesign.
+
+My recommendation: Update the design report first, documenting these additions and their contracts. Then implement R1.6 in stages, validating each stage before moving forward.
+
+This keeps R1.6 focused on reliable evidence ingestion, indexing, and agent-facing retrieval, while leaving retrieval quality evaluation to R1.7.
+
+
+
+
+
+
+1 selection
+i want to know when we will add these in the agent, did we decide the step? then analyze the report and modify it in the repo.
+
+Planned the roadmap and mapped ownership
+
+The report already assigned several of these capabilities to later phases, but it did not provide a complete, consistent schedule. I found an existing R2–R5 roadmap:
+
+R2: Reranking.
+
+R3: Context quality, diversity and MMR.
+
+R4: Multi-hop and relationship-aware retrieval, including query reformulation.
+
+R5: Retrieval self-improvement.
+
+However, LLM-based evidence quality assessment, semantic deduplication as a distinct capability, and the retrieval-trigger policy were not clearly assigned to implementation stages.
+
+There is also a roadmap mismatch: the report still says R1.6 is evaluation and R1.7 is integration, whereas we subsequently agreed to put agent-facing integration in R1.6 and evaluation in R1.7. I'll reconcile that rather than leave two competing plans.
+
+
+What the revised roadmap now says
+R1.6 — Agent-facing retrieval integration Next
+
+Evidence eligibility, indexing, pagination/backfill, hybrid retrieval service and explicit retrieval capability.
+
+R1.7 — LangSmith evaluation
+
+Evaluate retrieval quality and whether retrieved evidence actually improves agent reasoning and task outcomes.
+
+R1.8 — Retrieval orchestration
+
+Decide when the agent should invoke retrieval. No unconditional retrieval before every reasoning step.
+
+R2 — Reranking
+
+Improve ranking if evaluation demonstrates a measurable need.
+
+R3 — Context quality and diversity
+
+Semantic deduplication, MMR, context budgeting and selection of complementary evidence.
+
+R4 — Multi-hop retrieval
+
+Query reformulation, relationship-aware traversal and iterative retrieval.
+
+P3-6 — Knowledge synthesis / Evidence interpretation
+
+LLM-assisted Evidence quality assessment, while preserving the original EvidenceRecords.
+
+R5 — Retrieval self-improvement
+
+Learn from retrieval trajectories, missed evidence and ranking feedback.
+
+One important distinction: R1.6's deterministic Evidence eligibility is not the same as the later LLM-based quality assessment. We first preserve reliable observations; later we can interpret their quality without losing the original evidence.
+
+Repository update
+Committed and verified
+File: agents/terminal/terminal_agent_prototype_3_design.md
+
+Branch: domain-expansion/knowledge-and-self-improvement-design
+
+New section: 84.23 — Revised Retrieval Integration, Evaluation, and Advanced-Capability Roadmap
+
+Commit: 85662cb9a359f44151dbe75201dad014314dea6b
+
+I also updated the current project status date and revised the R1.6–R1.8 phase descriptions and dependency sequence.
+
+One thing to note: the old R1.6 evaluation plan is retained as a historical snapshot, not deleted. The new Section 84.23 explicitly supersedes it. This preserves the design history without leaving ambiguity about the current roadmap.
+
+My recommendation for our next step: start R1.6-A by finalizing the Evidence eligibility policy and the indexing/backfill contracts before touching implementation.
+
+
+
+
+
+
+1 selection
+ok let's proceed with r1.6-A.
+
+Let's start with R1.6-A: design and contracts only. We should not modify runtime code yet. The goal is to make the decisions precise enough that R1.6-B onward can be implemented without inventing behavior along the way.
+
+I inspected the current branch and the relevant Evidence and retrieval components. One important finding is that the system already records execution outcome and completeness on ToolResultRecord, but EvidenceRecord itself has no dedicated completeness/status fields. The existing Evidence builder copies some of that information into provenance metadata. That gives us a foundation, but we need to formalize how ingestion and indexing treat those states.
+
+1. Evidence eligibility contract
+The first thing I want to establish is that Evidence admission and search-index eligibility are two separate decisions.
+
+A result can be worth preserving even when it should not appear in semantic or lexical search.
+
+Proposed eligibility rules
+Execution/result state
+
+Persist in EvidenceStore?
+
+Add to search indexes?
+
+Capability was not attempted
+
+No
+
+No
+
+Capability raised an exception
+
+No
+
+No
+
+Returned complete, non-empty result
+
+Yes
+
+Yes
+
+Returned partial result
+
+Yes
+
+Yes
+
+Returned result with unknown completeness
+
+Yes
+
+Yes
+
+Returned empty payload
+
+Yes, as an empty observation
+
+No
+
+Returned result with explicit no-match information
+
+Yes
+
+Yes, if it contains meaningful searchable information
+
+Returned result with unavailable completeness
+
+Yes, preserving its status
+
+No, unless meaningful content is available
+
+Why preserve empty observations?
+
+Consider a capability that searched a directory and found nothing. That is still an observation about what happened. It might matter when the agent investigates the same directory later.
+
+But we shouldn't embed an empty string or a placeholder such as (empty tool result) and allow it to pollute retrieval results.
+
+The distinction is:
+
+EvidenceStore: preserve the observation.
+
+SearchDocumentBuilder: produce searchable documents only when meaningful content exists.
+
+The current EvidenceRecord already has provenance metadata where we can standardize fields such as:
+
+{
+    "outcome": "returned",
+    "completeness": "partial",
+    "result_state": "non_empty",
+    "artifact_storage_status": "stored",
+}
+
+I recommend keeping this metadata in provenance for now rather than introducing an entirely new Evidence model.
+
+One implementation detail: the current SearchDocumentBuilder raises an error when it cannot produce searchable content. We should change its contract so an explicitly non-searchable observation can produce an empty document list without being treated as an indexing failure.
+
+2. Indexing integration contract
+The current architecture already has:
+
+EvidenceStore.add() for authoritative persistence.
+
+DenseIndexer.index_evidence() for dense indexing.
+
+LexicalIndexer.index_evidence() for lexical indexing.
+
+DeterministicSearchDocumentBuilder for evidence-to-document conversion.
+
+Neither indexer decides when indexing happens. That responsibility belongs to the integration layer we introduce.
+
+Proposed flow
+Capability returns a result
+
+Deterministic Evidence eligibility
+
+Classify outcome, completeness and result state
+
+Persist EvidenceRecord
+
+SQLite — authoritative
+Indexing coordinator
+
+Synchronous, best-effort attempts
+
+DenseIndexer
+
+Embedding + LanceDB
+
+LexicalIndexer
+
+SQLite FTS5
+
+A failure in either projection must not change the successful capability outcome.
+
+Important behavior:
+
+Persist Evidence before indexing.
+
+Attempt dense and lexical indexing independently.
+
+If dense indexing fails, still attempt lexical indexing, and vice versa.
+
+Record the outcome and error of each indexing attempt.
+
+Never change a successfully returned capability into a failed execution because an index is unavailable.
+
+Allow historical backfill to retry failed indexing.
+
+The indexers already use deterministic document IDs derived from thread_id, evidence_id, and chunk_id. This gives us the foundation for idempotent upserts.
+
+3. Historical pagination and backfill contract
+I inspected the actual SQLite schema. It currently contains:
+
+CREATE TABLE evidence_records (
+    thread_id TEXT NOT NULL,
+    evidence_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    record_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (thread_id, evidence_id)
+);
+
+The existing list() method orders by rowid DESC, fetches all matching rows, and then applies the limit in Python.
+
+That means we need a new paginated API rather than simply increasing the existing limit.
+
+Proposed API
+I recommend adding these operations to the EvidenceStore contract:
+
+Operation
+
+Responsibility
+
+list_thread_ids()
+
+Enumerate threads containing retained Evidence within the workspace store.
+
+get_page()
+
+Return a bounded page of Evidence for a thread.
+
+get_high_water_mark()
+
+Capture the upper boundary for a backfill run.
+
+save_backfill_checkpoint()
+
+Persist progress so a stopped backfill can resume.
+
+get_backfill_checkpoint()
+
+Restore the previous progress.
+
+For pagination, I recommend a composite keyset cursor using:
+
+(created_at, evidence_id)
+
+Both values are already present in the SQLite table. This provides deterministic ordering without depending on SQLite's implicit rowid, whose value can change during operations such as VACUUM.
+
+A page request conceptually looks like:
+
+EvidencePageRequest(
+    thread_id="thread-123",
+    after_cursor=...,
+    high_water_mark=...,
+    limit=100,
+)
+
+And the response:
+
+EvidencePage(
+    records=[...],
+    next_cursor=...,
+    has_more=True,
+)
+
+The cursor and high-water mark should be opaque to callers, even if their internal representation contains the two ordering fields.
+
+Backfill behavior
+Enumerate the workspace's existing thread IDs.
+Capture a high-water mark for each thread.
+Read Evidence in bounded pages.
+Run dense and lexical indexing for each page.
+Advance the checkpoint only after both projections succeed for that page.
+If either fails, retain the checkpoint so the page can be retried.
+After completion, a new backfill run can capture a fresh high-water mark and reconcile newer records.
+Why advance the checkpoint only after both succeed?
+
+Suppose dense indexing succeeds but lexical indexing fails. On retry, both can run again. Dense upserts are idempotent, so this is safe.
+
+This avoids maintaining complicated independent progress states for two indexes during the initial implementation.
+
+4. Oversized results
+There is one more ingestion concern worth including in the contracts.
+
+The agent already attempts to save original capability results in ArtifactStore, and Evidence can carry an artifact_ref.
+
+I recommend:
+
+Preserve the original result in ArtifactStore when available.
+
+Keep an appropriately bounded searchable representation in Evidence.
+
+Record whether the representation is truncated and retain the artifact reference.
+
+Never silently discard the original result merely because it is large.
+
+If artifact storage fails, preserve the original payload through the existing fallback path rather than pretending it was safely archived.
+
+We should define the actual inline-size threshold during R1.6-B after checking the artifact-storage constraints, rather than inventing an arbitrary limit now.
+
+5. R1.6-A acceptance criteria
+Here is the proposed checklist.
+
+R1.6-A design checklist
+
+0/11
+
+
+Define deterministic Evidence admission and result-state classification.
+
+Separate Evidence persistence eligibility from search-index eligibility.
+
+Define how empty, partial, unknown and unavailable results are represented.
+
+Define provenance metadata required for indexing and later reasoning.
+
+Define independent dense and lexical indexing outcomes.
+
+Define the best-effort indexing failure and recovery contract.
+
+Define the paginated EvidenceStore API and cursor semantics.
+
+Define durable per-thread backfill checkpoints and high-water marks.
+
+Define idempotent retry behavior for partially successful indexing pages.
+
+Define oversized-result and artifact-reference handling.
+
+Document the contracts and implementation boundaries in the design report.
+6. One design decision to confirm
+I recommend the following rule:
+
+Keep empty results in EvidenceStore as explicitly classified observations, but do not index genuinely empty payloads. Non-empty no-match responses, such as a structured search response containing an empty matches array, remain eligible for indexing because they contain meaningful execution information.
+
+This preserves potentially useful negative observations without filling the retrieval indexes with meaningless placeholders.
+
+Do you agree with this distinction?
+
+Once we settle it, I can finalize the R1.6-A contracts in the design report. We will then have a clear implementation specification for R1.6-B, without changing the runtime architecture.
+
+
+
+
+
+ok i agree with these decisions. go ahead and update the report and then proceed with r1.6-B
+
+Agreed. I’ll treat the approved R1.6-A decisions as settled design contracts:
+
+Evidence retention and index eligibility are separate decisions. Genuinely empty returned results remain in EvidenceStore as classified observations, but are not indexed. Meaningful structured no-match results remain eligible.
+
+Evidence is persisted before indexing. Dense and lexical indexing are attempted independently; failures must be observable and recoverable without changing the capability’s successful outcome.
+
+Backfill is bounded and resumable. It uses keyset pagination with a high-water mark and durable checkpoints. A checkpoint advances only after both indexes succeed.
+
+I’ll update the design report first, then inspect the current indexing and artifact-storage implementation to define and proceed with R1.6-B against the actual code.
+
+R1.6-A is now recorded in the design report on domain-expansion/knowledge-and-self-improvement-design.
+
+Commit: 64a912f267f6333e3ac6d608c68fe70c94638b11
+
+The report now explicitly records the empty-observation distinction, independent best-effort indexing, retry semantics, keyset cursor (created_at, evidence_id), high-water marks, durable checkpoints, and oversized-result handling.
+
+One important implementation detail surfaced during inspection: the current ArtifactStore is in-memory, not durable. So we must not assume it can provide restart-safe preservation of large original results. I’m checking the actual indexer and capability-storage flow before fixing the R1.6-B implementation boundary.
+
+R1.6-B: what the current implementation tells us
+The branch inspection exposes three concrete gaps that R1.6-B must address:
+
+Empty observations currently break indexing. DeterministicSearchDocumentBuilder raises when it produces no searchable body, and both DenseIndexer and LexicalIndexer treat an empty document list as an error. That conflicts with our accepted rule that an empty observation is valid retained Evidence and a successful indexing no-op.
+
+There is no indexing coordinator or durable per-index status. The two indexers exist independently, but execute_selected_capability() only persists Evidence; it never invokes either indexer. We need a coordinator that attempts both projections independently and records their outcomes for recovery.
+
+EvidenceStore has no real pagination. Its current list() fetches all matching rows, orders by implicit rowid, and applies the limit in Python. The schema already has created_at, so we can build the accepted keyset contract without relying on rowid.
+
+There is also an important distinction around large results: Evidence itself is already stored in SQLite with the original payload, while the separate ArtifactStore is currently in-memory. We should preserve that distinction and not describe the artifact store as restart-durable.
+
+Report verification
+The updated report is verified on the branch:
+
+R1.6-A accepted contracts: Section 84.24.
+
+R1.6-B implementation findings and work order: Section 84.25.
+
+Latest report commit: 4f39f41b8bf2c69ea7ef13493cce3009984efc00
+
+Open the updated design report
+
+How we'll implement R1.6-B
+I recommend implementing it in two cohesive groups:
+
+Group
+
+Scope
+
+B1–B3
+
+Result classification, empty-safe SearchDocument projection, bounded indexing, and indexer behavior
+
+B4–B7
+
+Indexing coordinator, durable projection status, SQLite pagination/checkpoints, and capability-flow integration
+
+B8
+
+Focused regression and recovery tests
+
+I would start with B1–B3. These establish the correct indexing behavior before we connect indexing to the live capability flow.
+
+One implementation parameter needs settling: the existing builder uses 6,000 characters per chunk, but has no maximum total searchable content per EvidenceRecord.
+
+What maximum total searchable content should we allow per EvidenceRecord? My suggested starting point is 48,000 characters (eight 6,000-character chunks), configurable so we can tune it later.
+
+I have updated the documentation and inspected the implementation, but have not changed production source code or claimed any tests pass.
+
+
+
+
+
+ok i get it. let's proceed with it.
+
+I’ll use 48,000 characters as the maximum aggregate searchable text per EvidenceRecord, while retaining the existing 6,000-character per-chunk limit. The full EvidenceRecord remains unchanged in SQLite; only its derived search projection is capped.
+
+I hit a permission block on the GitHub write operation, so no source files have been changed. I won’t retry that blocked write route. I can still prepare the exact B1–B3 implementation as reviewable patches based on the branch files I inspected.
+
+B1 — Classify returned Evidence
+In agents/terminal/agentic_loop/evidence.py, replace the current content-generation block with:
+
+    result_state = (
+        "empty"
+        if _is_empty_payload(payload)
+        else "non_empty"
+    )
+
+    if isinstance(raw_result, str):
+        content = raw_result.strip()
+    else:
+        content = json.dumps(
+            payload,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        )
+
+Add "result_state": result_state to the provenance metadata, alongside outcome and completeness.
+
+Add this helper:
+
+def _is_empty_payload(value: Any) -> bool:
+    """Classify genuinely empty top-level capability results."""
+
+    if value is None:
+        return True
+
+    if isinstance(value, str):
+        return not value.strip()
+
+    if isinstance(value, (dict, list, tuple)):
+        return len(value) == 0
+
+    return False
+
+This preserves the intended distinction:
+
+Payload
+
+Classification
+
+None
+
+Empty
+
+"" or whitespace
+
+Empty
+
+{}
+
+Empty
+
+[]
+
+Empty
+
+0
+
+Non-empty
+
+False
+
+Non-empty
+
+{"matches": []}
+
+Non-empty
+
+B2 — Bound the SearchDocument projection
+In agents/terminal/retrieval/search_document.py, add a configurable aggregate limit:
+
+def __init__(
+    self,
+    *,
+    max_chunk_chars: int = 6_000,
+    max_total_searchable_chars: int = 48_000,
+) -> None:
+    if max_chunk_chars < 128:
+        raise ValueError("max_chunk_chars must be at least 128.")
+
+    if max_total_searchable_chars < max_chunk_chars:
+        raise ValueError(
+            "max_total_searchable_chars must be at least max_chunk_chars."
+        )
+
+    self.max_chunk_chars = max_chunk_chars
+    self.max_total_searchable_chars = max_total_searchable_chars
+
+At the beginning of build(), after validating thread_id, add:
+
+        if (
+            evidence.provenance.metadata.get("result_state")
+            == "empty"
+        ):
+            return []
+
+Replace the current chunk-generation and document-building section with:
+
+        prefix, body = self._build_search_text(evidence)
+
+        if not body.strip():
+            return []
+
+        prefix_overhead = len(prefix) + 2
+        available_body_chars = (
+            self.max_chunk_chars - prefix_overhead
+        )
+
+        if available_body_chars < 1:
+            raise ValueError(
+                "The source-tool prefix exceeds max_chunk_chars."
+            )
+
+        chunks = self._split_text(
+            body,
+            max_chars=available_body_chars,
+        )
+
+        selected_chunks: list[str] = []
+        remaining_chars = self.max_total_searchable_chars
+        truncated = False
+
+        for chunk in chunks:
+            body_budget = min(
+                available_body_chars,
+                remaining_chars - prefix_overhead,
+            )
+
+            if body_budget <= 0:
+                truncated = True
+                break
+
+            selected = chunk[:body_budget]
+
+
+Important behavior: the limit counts the actual text sent to the indexes, including the repeated source-tool prefix. The builder does not modify the original EvidenceRecord. A genuinely empty observation returns zero documents; a structured no-match response remains searchable.
+
+B3 — Make both indexers empty-safe
+In both:
+
+agents/terminal/retrieval/dense_retriever/dense_indexer.py
+
+agents/terminal/retrieval/lexical_retriever/lexical_indexer.py
+
+Replace:
+
+            if not projected_documents:
+                raise ...Error(
+                    "An EvidenceRecord produced no SearchDocuments: "
+                    f"{evidence.evidence_id}"
+                )
+
+with:
+
+            if not projected_documents:
+                continue
+
+Then, after the EvidenceRecord projection loop and before creating the index or embedding documents, add the corresponding empty-batch return.
+
+For DenseIndexer:
+
+        if not documents:
+            return DenseIndexingResult(
+                evidence_count=len(evidence_records),
+                document_count=0,
+            )
+
+For LexicalIndexer:
+
+        if not documents:
+            return LexicalIndexingResult(
+                evidence_count=len(evidence_records),
+                document_count=0,
+            )
+
+This also handles mixed batches: empty observations are skipped, while valid EvidenceRecords are still indexed. Neither index should be initialized for a batch containing only non-indexable observations.
+
+B1–B3 test requirements
+Before treating this group as complete, the tests should establish:
+
+Test
+
+Expected behavior
+
+Empty string, null, empty dict/list
+
+Evidence retained, result_state=empty, zero documents
+
+0 and False
+
+Classified as non-empty
+
+{"matches": []}
+
+Produces searchable document(s)
+
+Large EvidenceRecord
+
+Aggregate document text never exceeds 48,000 characters
+
+Oversized EvidenceRecord
+
+Projection metadata records truncation
+
+Original EvidenceRecord
+
+Content and structured data unchanged
+
+Mixed batch
+
+Empty item skipped; valid items indexed
+
+All-empty batch
+
+Successful no-op; no embedding or index creation
+
+Malformed builder output
+
+Still rejected
+
+Repeated indexing
+
+Stable document IDs
+
+R1.6-B is not complete yet. These are the implementation changes and tests to apply; I have not been able to commit them through the blocked GitHub write operation, and I have not run pytest. Once these changes are applied and verified, the next group is B4–B6: coordinator, durable projection status, and paginated EvidenceStore backfill.
+
+
+
+
+
+ok done. let's proceed with B4-B6
+
+B4–B6 will complete the reliability path around indexing: a coordinator that persists Evidence before indexing, independent Dense/Lexical outcomes, and a resumable backfill that can recover missed projections.
+
+One important boundary: EvidenceStore remains authoritative; the dense and lexical indexes remain rebuildable projections. A projection failure must never undo successful Evidence persistence or turn a successful capability execution into a failure.
+
+What I verified on the branch
+The changes you said you completed are present in the current branch snapshot:
+
+Evidence now records result_state.
+
+SearchDocumentBuilder has the 48,000-character aggregate bound and returns no documents for explicitly empty observations.
+
+Both indexers skip empty projections and return successfully when a batch has no searchable documents.
+
+I also found one important issue before implementing B6: (created_at, evidence_id) is not a fully safe high-water cursor here. SQLite's current created_at uses second-level precision. A new record inserted during backfill can share the same timestamp and sort before the captured high-water tuple. That can make the backfill boundary unstable.
+
+I recommend adding a dedicated monotonic store_sequence column, migrating existing records to it, and using that value for pagination and high-water checkpoints. This is an explicit schema migration—not a return to implicit rowid.
+
+Implementation sequence
+I recommend keeping B4, B5, and B6 as separate commits or reviewable changes. B5 depends on B4's outcome model, and B6 depends on B5's durable status contract. This makes failures easier to isolate.
+
+B4 — Indexing coordinator
+Create:
+
+agents/terminal/retrieval/indexing_coordinator.py
+
+The coordinator should accept a batch of already-persisted EvidenceRecords. It must not own Evidence persistence or decide when the agent should retrieve.
+
+Its contract:
+
+Pre-check each EvidenceRecord using the same SearchDocumentBuilder used by both indexers.
+
+Mark records producing no documents as SKIPPED.
+
+Mark individual builder failures as FAILED.
+
+Send eligible records to DenseIndexer and LexicalIndexer independently.
+
+Catch a DenseIndexer exception without suppressing the lexical attempt, and vice versa.
+
+Return an outcome for each EvidenceRecord and each projection.
+
+Limit recorded exception details to 2,000 characters.
+
+Here is the initial implementation:
+
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+from agents.terminal.evidence.models import EvidenceRecord
+from agents.terminal.retrieval.contracts import SearchDocumentBuilder
+from agents.terminal.retrieval.dense_retriever.dense_indexer import DenseIndexer
+from agents.terminal.retrieval.lexical_retriever.lexical_indexer import LexicalIndexer
+
+
+class ProjectionState(StrEnum):
+    INDEXED = "indexed"
+    SKIPPED = "skipped"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionOutcome:
+    state: ProjectionState
+    document_count: int = 0
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceProjectionOutcome:
+    evidence_id: str
+    dense: ProjectionOutcome
+    lexical: ProjectionOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceIndexingReport:
+    outcomes: tuple[EvidenceProjectionOutcome, ...]
+
+Why batch indexing? The existing indexers already support batches. The coordinator preserves that behavior rather than embedding every EvidenceRecord in a separate request.
+
+One detail worth retaining: if the builder fails for one EvidenceRecord, that record is marked failed without preventing other records from being indexed.
+
+B5 — Durable projection status
+Extend agents/terminal/evidence/sqlite_store.py with a separate table:
+
+CREATE TABLE IF NOT EXISTS evidence_indexing_status (
+    thread_id TEXT NOT NULL,
+    evidence_id TEXT NOT NULL,
+
+    dense_status TEXT NOT NULL DEFAULT 'pending',
+    dense_error TEXT,
+
+    lexical_status TEXT NOT NULL DEFAULT 'pending',
+    lexical_error TEXT,
+
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (thread_id, evidence_id)
+);
+
+This is deliberately separate from evidence_records.
+
+The status API should expose:
+
+Method
+
+Responsibility
+
+set_projection_status()
+
+Update one projection's status and error
+
+get_projection_status()
+
+Retrieve both projection states
+
+get_projection_statuses()
+
+Retrieve statuses for a bounded list of Evidence IDs
+
+Allowed states:
+
+pending
+
+indexed
+
+skipped
+
+failed
+
+The update must modify only the requested projection's columns. Updating dense status must never overwrite lexical status.
+
+Coordinator extension: after each indexing attempt, persist the corresponding outcome. If status persistence itself fails, report that separately. Do not raise it into the capability execution path. B6 must treat the missing or incomplete status as work that needs recovery.
+
+B6 — Stable pagination and resumable backfill
+I would introduce three storage models:
+
+@dataclass(frozen=True, slots=True)
+class EvidenceCursor:
+    store_sequence: int
+
+
+@dataclass(frozen=True, slots=True)
+class EvidencePage:
+    records: tuple[EvidenceRecord, ...]
+    next_cursor: EvidenceCursor | None
+    has_more: bool
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceBackfillCheckpoint:
+    thread_id: str
+    high_water_sequence: int | None
+    cursor_sequence: int | None
+    completed: bool
+
+And the SQLite API:
+
+async def list_thread_ids(self) -> list[str]: ...
+
+async def get_high_water_mark(
+    self,
+    thread_id: str,
+) -> int | None: ...
+
+async def get_page(
+    self,
+    thread_id: str,
+    *,
+    after_sequence: int | None,
+    high_water_sequence: int,
+    limit: int = 100,
+) -> EvidencePage: ...
+
+async def get_backfill_checkpoint(
+    self,
+    thread_id: str,
+) -> EvidenceBackfillCheckpoint | None: ...
+
+async def save_backfill_checkpoint(
+    self,
+    checkpoint: EvidenceBackfillCheckpoint,
+) -> None: ...
+
+Schema migration for store_sequence:
+
+Add the column to existing evidence_records.
+
+Assign existing records monotonically increasing sequence values in a deterministic migration order.
+
+Create a unique index on store_sequence.
+
+For new inserts, allocate the next sequence under a SQLite BEGIN IMMEDIATE transaction.
+
+Preserve the original sequence on an Evidence upsert; an update must not make an old record appear newly inserted.
+
+This gives us a stable high-water boundary even when many records share the same created_at.
+
+Backfill behavior:
+
+Enumerate workspace threads
+Load checkpoint
+Incomplete checkpoint?
+Resume saved high-water andcursor
+Capture new high-watersequence
+Start from beginning
+Read bounded Evidence page
+Load projection statuses
+Select pending or failedrecords
+Run indexing coordinator
+Both projections and statusesdurable?
+Keep cursor unchanged; retrylater
+Save next cursor
+More records?
+Mark checkpoint complete
+Yes
+No
+No
+Yes
+Yes
+No
+The important recovery rules are:
+
+A page is checkpointed only after both projections have reached durable indexed or skipped states for every record in that page.
+
+If either projection fails, the cursor does not advance.
+
+On retry, records with failed or missing statuses are indexed again. Both projections are retried for an incomplete record, using idempotent document IDs.
+
+If indexing succeeds but checkpoint persistence fails, the page is safely replayed.
+
+New records inserted after the captured high-water are picked up in the next backfill run.
+
+A completed checkpoint is reused when there are no newer records; a new high-water snapshot is captured when new Evidence appears.
+
+Tests required before B4–B6 are closed
+Area
+
+Essential tests
+
+B4
+
+Dense failure does not suppress lexical indexing
+
+B4
+
+Lexical failure does not suppress dense indexing
+
+B4
+
+Empty Evidence is reported as skipped
+
+B4
+
+One builder failure does not suppress other records
+
+B5
+
+Dense status update preserves lexical status
+
+B5
+
+Errors are bounded and survive store reopening
+
+B5
+
+Missing status is treated as pending
+
+B6
+
+Multiple records sharing a timestamp paginate without omissions
+
+B6
+
+Existing rows receive unique sequence values during migration
+
+B6
+
+Inserts during backfill do not move the captured high-water
+
+B6
+
+Failed pages resume without advancing their cursor
+
+B6
+
+Successful indexing followed by failed checkpoint write is safely replayed
+
+B6
+
+Completed checkpoint does not needlessly re-embed unchanged Evidence
+
+Scope boundary: B4–B6 create the coordinator, durable status tracking, and recovery substrate. They do not yet wire indexing into execute_selected_capability(). That is B7, which should be a small integration change after these components are tested.
+
+I have inspected the current branch and prepared this implementation contract, but I have not changed repository files or run these tests. The next practical step is to apply B4 and its focused coordinator tests, then extend that same coordinator with B5's persistence contract before building B6's backfill runner.

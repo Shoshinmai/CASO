@@ -25,35 +25,25 @@ def resolve_workspace_evidence_db_path(
     try:
         workspace = Path(workspace_root).expanduser().resolve(strict=True)
     except (OSError, RuntimeError) as exc:
-        raise ValueError(
-            f"Cannot resolve workspace root: {workspace_root!r}"
-        ) from exc
+        raise ValueError(f"Cannot resolve workspace root: {workspace_root!r}") from exc
 
     if not workspace.is_dir():
         raise ValueError(f"Workspace is not a directory: {workspace}")
 
     identity = os.path.normcase(str(workspace))
-    workspace_key = hashlib.sha256(
-        identity.encode("utf-8")
-    ).hexdigest()
+    workspace_key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
     data_root = Path(user_data_dir("CASO", "Shoshinmai"))
 
     return (
-        data_root
-        / "terminal-agent"
-        / "workspaces"
-        / workspace_key
-        / "evidence.sqlite3"
+        data_root / "terminal-agent" / "workspaces" / workspace_key / "evidence.sqlite3"
     )
 
 
 def get_workspace_evidence_store(
     workspace_root: str | Path | None,
 ) -> "SQLiteEvidenceStore":
-    return SQLiteEvidenceStore(
-        resolve_workspace_evidence_db_path(workspace_root)
-    )
+    return SQLiteEvidenceStore(resolve_workspace_evidence_db_path(workspace_root))
 
 
 class SQLiteEvidenceStore:
@@ -121,8 +111,7 @@ class SQLiteEvidenceStore:
             connection.execute("PRAGMA busy_timeout = 30000")
             connection.execute("PRAGMA journal_mode = WAL")
 
-            connection.execute(
-                """
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS evidence_records (
                     thread_id TEXT NOT NULL,
                     evidence_id TEXT NOT NULL,
@@ -131,16 +120,30 @@ class SQLiteEvidenceStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (thread_id, evidence_id)
                 )
-                """
-            )
+                """)
 
-            connection.execute(
-                """
+            connection.execute("""
                 CREATE INDEX IF NOT EXISTS
                 idx_evidence_records_thread_tool
                 ON evidence_records (thread_id, tool_name)
-                """
+                """)
+
+            connection.execute("""
+            CREATE TABLE IF NOT EXISTS evidence_indexing_status (
+            thread_id TEXT NOT NULL,
+            evidence_id TEXT NOT NULL,
+
+            dense_status TEXT NOT NULL DEFAULT 'pending',
+            dense_error TEXT,
+
+            lexical_status TEXT NOT NULL DEFAULT 'pending',
+            lexical_error TEXT,
+
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+            PRIMARY KEY (thread_id, evidence_id)
             )
+            """)
 
             return connection
 
@@ -243,10 +246,7 @@ class SQLiteEvidenceStore:
         for (record_json,) in rows:
             evidence = EvidenceRecord.model_validate_json(record_json)
 
-            if (
-                resource_ref is not None
-                and resource_ref not in evidence.resource_refs
-            ):
+            if resource_ref is not None and resource_ref not in evidence.resource_refs:
                 continue
 
             results.append(evidence)

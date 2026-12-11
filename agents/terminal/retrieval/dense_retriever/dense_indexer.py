@@ -235,8 +235,15 @@ class DenseIndexer:
         *,
         documents: list[SearchDocument],
         evidence_count: int,
+        thread_id: str,
         workspace_root: str | Path,
     ) -> DenseIndexingResult:
+
+        self._validate_scope(
+            thread_id=thread_id,
+            workspace_root=workspace_root,
+        )
+
         if not isinstance(documents, list):
             raise TypeError("documents must be a list.")
 
@@ -255,9 +262,16 @@ class DenseIndexer:
                     f"documents[{index}] must be a SearchDocument."
                 )
 
+            if document.thread_id != thread_id:
+                raise DenseIndexerError(
+                    "SearchDocument thread_id does not match "
+                    "the requested indexing thread."
+                )
+
         self._validate_document_ids(documents)
 
         texts = [document.text for document in documents]
+
         vectors = await self.embedding_provider.embed_documents(texts)
 
         self._validate_vectors(

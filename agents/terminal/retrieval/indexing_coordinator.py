@@ -177,6 +177,7 @@ class EvidenceIndexingCoordinator:
                 result = await self.dense_indexer.index_documents(
                     documents=eligible_documents,
                     evidence_count=eligible_evidence_count,
+                    thread_id = thread_id,
                     workspace_root=workspace_root,
                 )
 
@@ -194,6 +195,7 @@ class EvidenceIndexingCoordinator:
                 result = await self.lexical_indexer.index_documents(
                     documents=eligible_documents,
                     evidence_count=eligible_evidence_count,
+                    thread_id=thread_id,
                     workspace_root=workspace_root,
                 )
 

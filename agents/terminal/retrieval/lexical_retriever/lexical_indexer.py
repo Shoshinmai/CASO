@@ -169,8 +169,15 @@ class LexicalIndexer:
         *,
         documents: list[SearchDocument],
         evidence_count: int,
+        thread_id: str,
         workspace_root: str | Path,
     ) -> LexicalIndexingResult:
+
+        self._validate_scope(
+            thread_id=thread_id,
+            workspace_root=workspace_root,
+        )
+
         if not isinstance(documents, list):
             raise TypeError("documents must be a list.")
 
@@ -189,11 +196,19 @@ class LexicalIndexer:
                     f"documents[{index}] must be a SearchDocument."
                 )
 
+            if document.thread_id != thread_id:
+                raise LexicalIndexerError(
+                    "SearchDocument thread_id does not match "
+                    "the requested indexing thread."
+                )
+
         self._validate_document_ids(documents)
 
         lexical_index = self.lexical_index_factory(workspace_root)
 
-        await lexical_index.upsert(documents=documents)
+        await lexical_index.upsert(
+            documents=documents,
+        )
 
         return LexicalIndexingResult(
             evidence_count=evidence_count,

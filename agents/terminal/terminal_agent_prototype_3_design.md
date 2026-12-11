@@ -5987,3 +5987,117 @@ R1.6-B should be implemented in the following bounded sequence:
 ### F. R1.6-B exit condition
 
 R1.6-B is complete when returned Evidence is deterministically classified and persisted, searchable projections are bounded and empty-safe, dense and lexical indexing run independently with durable per-projection outcomes, the EvidenceStore supports bounded resumable keyset backfill with durable checkpoints, and the shared capability operation invokes best-effort indexing without changing the successful execution outcome. Focused tests must prove these contracts, including recovery after a failed projection and process restart.
+
+---
+
+# 84.26 R1.6-B Implementation Review — B4/B5 Present, B6/B7 Outstanding
+
+**Status:** Read-only implementation review of branch `domain-expansion/knowledge-and-self-improvement-design` — December 11, 2026. This section supersedes the forward-looking B4–B8 implementation instructions in Section 84.25 wherever the current implementation has moved beyond them. No tests were run during this review.
+
+## A. Files and changes reviewed
+
+Reviewed the current branch versions of:
+
+- `agents/terminal/retrieval/indexing_coordinator.py`
+- `agents/terminal/retrieval/dense_retriever/dense_indexer.py`
+- `agents/terminal/retrieval/lexical_retriever/lexical_indexer.py`
+- `agents/terminal/evidence/sqlite_store.py`
+- `agents/terminal/evidence/models.py`
+- `agents/terminal/agentic_loop/agentic_loop_operations.py`
+
+The latest branch commits add the thread-scoped `index_documents()` entry points and coordinator arguments, and add the SQLite projection-status table/API. The review is against the pushed branch snapshot, not uncommitted local working-tree changes.
+
+## B. B4 — Indexing coordinator implementation is present; tests remain outstanding
+
+The current `EvidenceIndexingCoordinator`:
+
+1. Accepts already-persisted EvidenceRecords and a trusted thread/workspace scope.
+2. Builds SearchDocuments once for coordinator validation and groups them by Evidence ID.
+3. Rejects malformed builder output, mismatched Evidence IDs, mismatched thread IDs, and duplicate Evidence IDs in the batch.
+4. Classifies a zero-document projection as `SKIPPED` for both indexes.
+5. Marks a builder/validation failure as `FAILED` for both projections for that EvidenceRecord.
+6. Sends the eligible SearchDocuments to DenseIndexer and LexicalIndexer in separate calls. An exception from one call does not prevent attempting the other.
+7. Checks each indexer's reported document count against the coordinator's expected count and returns typed per-Evidence/per-projection outcomes.
+8. Bounds exception strings produced by the coordinator to 2,000 characters.
+
+Both indexers now expose `index_documents()` with an explicit `thread_id`, validate the workspace/thread scope, and reject documents whose thread ID differs from the requested thread. Their existing Evidence-based methods remain available and empty-safe.
+
+**Review notes:**
+
+- The coordinator performs one batch operation per projection. If a projection batch fails, every eligible EvidenceRecord in that batch is reported failed for that projection. This is consistent with the current batch-level indexer API, but it is not per-record fault isolation; retries may repeat successful upserts from that batch. Deterministic document IDs/upserts make that replay strategy appropriate, subject to tests.
+- The coordinator's prebuilt documents and the indexers' `index_documents()` methods avoid rebuilding the projection during the write. This keeps the submitted batch aligned with the coordinator's validated document set.
+- In `indexing_coordinator.py`, the dense call currently spells the keyword as `thread_id = thread_id`. This is valid Python, but should be normalized to `thread_id=thread_id` for consistency.
+- The `successful` property reports whether any projection outcome is failed; an empty report is therefore successful. That is reasonable for an empty batch, but should be explicitly covered by the focused tests.
+
+**Assessment:** B4 implementation is present in source, but B4 is not validated/closed until the deferred tests establish independent failure behavior, skip behavior, malformed-output handling, and idempotent batch replay.
+
+## C. B5 — Durable projection-status implementation is present; hardening and tests remain
+
+The current `SQLiteEvidenceStore` creates a separate `evidence_indexing_status` table keyed by `(thread_id, evidence_id)`, with independent dense and lexical states/errors and an update timestamp. Allowed states are constrained to `pending`, `indexed`, `skipped`, and `failed`.
+
+The current implementation also:
+
+- Creates a pending status row in the same SQLite transaction that inserts/upserts an EvidenceRecord.
+- Exposes `get_indexing_status()` and bounded `list_indexing_status()`.
+- Supports filtering the list to rows with pending or failed projection states.
+- Exposes `update_indexing_status()`, updating only the projection columns explicitly supplied.
+- Allows the coordinator to receive an optional structural `status_store` dependency and persist the two outcomes for each EvidenceRecord.
+- Returns status-persistence failures separately in `EvidenceIndexingReport.status_persistence_errors`; it does not raise those errors out of the coordinator.
+
+**Review notes:**
+
+1. The coordinator truncates error strings to 2,000 characters before persistence, but `SQLiteEvidenceStore.update_indexing_status()` itself does not enforce that bound. The storage API can therefore persist unbounded error strings if called directly. Enforce the bound at the storage boundary as well.
+2. `update_indexing_status()` currently inserts a status row when none exists, even if the corresponding EvidenceRecord does not exist. This can create orphan status rows. Prefer updating only an existing Evidence row/status row, or explicitly verify the EvidenceRecord exists before creating status.
+3. The status table has no foreign-key constraint to `evidence_records`. The current same-transaction creation path is sound for newly persisted Evidence, but the update API's insert behavior weakens that relationship.
+4. A missing status row for historical Evidence must be treated as pending by the future backfill/reconciliation logic. The existing `list_indexing_status(pending_or_failed_only=True)` cannot discover missing rows by itself; B6 must query Evidence and left-join status (or otherwise detect missing status).
+5. The coordinator persists both projection statuses for each EvidenceRecord in one store call. The SQLite method updates the supplied projection columns independently and in one transaction, which preserves the other projection's state.
+
+**Assessment:** B5 schema, CRUD, and coordinator persistence integration are present. B5 is not validated/closed until tests cover independent state updates, persistence across store reopening, error bounds, missing status, and the orphan-row behavior is resolved.
+
+## D. B6 — Backfill pagination and durable checkpoints are not implemented
+
+The current `sqlite_store.py` still exposes the original `add()`, `get()`, and `list()` Evidence operations plus projection-status methods. Its Evidence table still uses `created_at` with SQLite's second-level `CURRENT_TIMESTAMP` default. The existing `list()` still reads rows ordered by `rowid` and applies its resource filter/limit in Python after fetching the rows.
+
+The branch does **not** currently contain:
+
+- a persisted monotonic `store_sequence` column or its migration;
+- a bounded keyset `get_page()` API;
+- thread enumeration for backfill;
+- a stable high-water-mark API;
+- durable per-thread backfill checkpoints;
+- a backfill runner that resumes from a saved cursor and retries incomplete pages.
+
+The earlier accepted `(created_at, evidence_id)` cursor should not be implemented as-is without proving its high-water behavior under concurrent inserts. Because `created_at` has second-level precision, a newly inserted record can share a timestamp with the captured boundary and sort before its evidence-ID component. The safer implementation direction remains a dedicated monotonic persisted `store_sequence`, with a deterministic migration for existing rows and sequence preservation on Evidence upsert.
+
+B6 is therefore **not started/implemented** in the current branch snapshot. It remains a prerequisite for claiming historical recovery and resumable backfill.
+
+## E. B7 — Runtime indexing integration remains intentionally absent
+
+The reviewed `execute_selected_capability()` in `agentic_loop_operations.py` still calls `retain_agentic_loop_evidence()` after a returned capability result, but it does not construct or invoke `EvidenceIndexingCoordinator`.
+
+No runtime call site was found constructing the coordinator in the reviewed integration path. This is consistent with the agreed sequencing: do not wire indexing into the capability flow until B4–B6 have been implemented and validated.
+
+When B7 begins, use the shared `execute_selected_capability()` operation after successful Evidence persistence. Keep indexing best-effort and preserve the capability's `RETURNED` outcome if either projection or status persistence fails. Do not add separate graph-node and standalone-runner integrations, and do not redesign the runtime graph.
+
+## F. Updated R1.6-B status and next work order
+
+| Work item | Current branch status | Remaining gate |
+|---|---|---|
+| B1 — Result-state classification | Previously implemented in the branch | Include in the deferred focused test pass |
+| B2 — Bounded SearchDocument projection | Previously implemented in the branch | Verify aggregate bound, truncation metadata, and source Evidence immutability in tests |
+| B3 — Empty-safe indexers | Previously implemented in the branch | Verify mixed/all-empty batches and malformed builder output |
+| B4 — Indexing coordinator | Implementation present | Focused tests; confirm batch-level retry semantics |
+| B5 — Durable projection status | Schema/API/coordinator persistence present | Focused tests and the storage-boundary hardening noted above |
+| B6 — Bounded resumable backfill | Not implemented | Implement sequence migration, page/high-water APIs, checkpoints, and recovery runner |
+| B7 — Shared capability-flow integration | Not implemented; deliberately deferred | Integrate only after B4–B6 are validated |
+| B8 — Focused tests | Deferred by user | Run after the remaining code patches are applied |
+
+Recommended order from this review:
+
+1. Finish the small B5 storage hardening: enforce the error-length bound at the SQLite API and prevent orphan status rows.
+2. Implement B6's `store_sequence` migration, bounded page reads, high-water capture, and durable checkpoint API.
+3. Implement the B6 backfill coordinator/runner with missing-status detection and page-level checkpoint rules.
+4. After the user is ready, run the deferred B4–B6 focused tests and fix any failures.
+5. Only then implement B7 at the shared post-persistence capability boundary.
+
+**Current conclusion:** B4 and B5 have source implementations on the branch, but remain untested. B6 is not implemented, B7 remains intentionally deferred, and R1.6-B is not complete. The authoritative EvidenceStore remains the source of truth; dense and lexical indexes remain rebuildable projections. No tests were run and no runtime wiring was changed as part of this review.

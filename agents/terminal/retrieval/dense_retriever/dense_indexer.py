@@ -229,3 +229,53 @@ class DenseIndexer:
                     raise DenseIndexerError(
                         f"vectors[{vector_index}][{value_index}] " "must be finite."
                     )
+
+    async def index_documents(
+        self,
+        *,
+        documents: list[SearchDocument],
+        evidence_count: int,
+        workspace_root: str | Path,
+    ) -> DenseIndexingResult:
+        if not isinstance(documents, list):
+            raise TypeError("documents must be a list.")
+
+        if evidence_count < 0:
+            raise ValueError("evidence_count cannot be negative.")
+
+        if not documents:
+            return DenseIndexingResult(
+                evidence_count=evidence_count,
+                document_count=0,
+            )
+
+        for index, document in enumerate(documents):
+            if not isinstance(document, SearchDocument):
+                raise TypeError(
+                    f"documents[{index}] must be a SearchDocument."
+                )
+
+        self._validate_document_ids(documents)
+
+        texts = [document.text for document in documents]
+        vectors = await self.embedding_provider.embed_documents(texts)
+
+        self._validate_vectors(
+            vectors,
+            expected_count=len(documents),
+        )
+
+        dense_index = self.dense_index_factory(
+            workspace_root,
+            vector_dimension=self.vector_dimension,
+        )
+
+        await dense_index.upsert(
+            documents=documents,
+            vectors=vectors,
+        )
+
+        return DenseIndexingResult(
+            evidence_count=evidence_count,
+            document_count=len(documents),
+        )

@@ -10,6 +10,28 @@ from platformdirs import user_data_dir
 
 from agents.terminal.evidence.models import EvidenceRecord
 
+from dataclasses import dataclass
+
+INDEXING_STATES = frozenset(
+    {
+        "pending",
+        "indexed",
+        "skipped",
+        "failed",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceIndexingStatus:
+    thread_id: str
+    evidence_id: str
+    dense_status: str
+    dense_error: str | None
+    lexical_status: str
+    lexical_error: str | None
+    updated_at: str
+
 
 def resolve_workspace_evidence_db_path(
     workspace_root: str | Path | None,
@@ -129,20 +151,30 @@ class SQLiteEvidenceStore:
                 """)
 
             connection.execute("""
-            CREATE TABLE IF NOT EXISTS evidence_indexing_status (
-            thread_id TEXT NOT NULL,
-            evidence_id TEXT NOT NULL,
+                CREATE TABLE IF NOT EXISTS evidence_indexing_status (
+                    thread_id TEXT NOT NULL,
+                    evidence_id TEXT NOT NULL,
 
-            dense_status TEXT NOT NULL DEFAULT 'pending',
-            dense_error TEXT,
+                    dense_status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (
+                            dense_status IN (
+                                'pending', 'indexed', 'skipped', 'failed'
+                            )
+                        ),
+                    dense_error TEXT,
 
-            lexical_status TEXT NOT NULL DEFAULT 'pending',
-            lexical_error TEXT,
+                    lexical_status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (
+                            lexical_status IN (
+                                'pending', 'indexed', 'skipped', 'failed'
+                            )
+                        ),
+                    lexical_error TEXT,
 
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-            PRIMARY KEY (thread_id, evidence_id)
-            )
+                    PRIMARY KEY (thread_id, evidence_id)
+                )
             """)
 
             return connection
@@ -180,6 +212,19 @@ class SQLiteEvidenceStore:
                         evidence.provenance.tool_name,
                         evidence.model_dump_json(),
                     ),
+                )
+
+                connection.execute(
+                    """
+                    INSERT INTO evidence_indexing_status (
+                        thread_id,
+                        evidence_id
+                    )
+                    VALUES (?, ?)
+                    ON CONFLICT (thread_id, evidence_id)
+                    DO NOTHING
+                    """,
+                    (thread_id, evidence.evidence_id),
                 )
         finally:
             connection.close()
@@ -255,6 +300,227 @@ class SQLiteEvidenceStore:
                 break
 
         return results
+
+    async def get_indexing_status(
+        self,
+        thread_id: str,
+        evidence_id: str,
+    ) -> EvidenceIndexingStatus | None:
+        self._validate_thread_id(thread_id)
+
+        if not isinstance(evidence_id, str) or not evidence_id.strip():
+            raise ValueError("evidence_id cannot be empty.")
+
+        return await asyncio.to_thread(
+            self._get_indexing_status_sync,
+            thread_id,
+            evidence_id,
+        )
+
+    def _get_indexing_status_sync(
+        self,
+        thread_id: str,
+        evidence_id: str,
+    ) -> EvidenceIndexingStatus | None:
+        connection = self._connect()
+
+        try:
+            row = connection.execute(
+                """
+                SELECT
+                    thread_id,
+                    evidence_id,
+                    dense_status,
+                    dense_error,
+                    lexical_status,
+                    lexical_error,
+                    updated_at
+                FROM evidence_indexing_status
+                WHERE thread_id = ? AND evidence_id = ?
+                """,
+                (thread_id, evidence_id),
+            ).fetchone()
+        finally:
+            connection.close()
+
+        if row is None:
+            return None
+
+        return EvidenceIndexingStatus(*row)
+
+    async def list_indexing_status(
+        self,
+        thread_id: str,
+        *,
+        pending_or_failed_only: bool = False,
+        limit: int = 100,
+    ) -> list[EvidenceIndexingStatus]:
+        self._validate_thread_id(thread_id)
+
+        if limit < 1:
+            raise ValueError("limit must be at least 1.")
+
+        return await asyncio.to_thread(
+            self._list_indexing_status_sync,
+            thread_id,
+            pending_or_failed_only,
+            limit,
+        )
+
+    def _list_indexing_status_sync(
+        self,
+        thread_id: str,
+        pending_or_failed_only: bool,
+        limit: int,
+    ) -> list[EvidenceIndexingStatus]:
+        connection = self._connect()
+
+        try:
+            if pending_or_failed_only:
+                rows = connection.execute(
+                    """
+                    SELECT
+                        thread_id,
+                        evidence_id,
+                        dense_status,
+                        dense_error,
+                        lexical_status,
+                        lexical_error,
+                        updated_at
+                    FROM evidence_indexing_status
+                    WHERE thread_id = ?
+                      AND (
+                          dense_status IN ('pending', 'failed')
+                          OR lexical_status IN ('pending', 'failed')
+                      )
+                    ORDER BY updated_at ASC, evidence_id ASC
+                    LIMIT ?
+                    """,
+                    (thread_id, limit),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    """
+                    SELECT
+                        thread_id,
+                        evidence_id,
+                        dense_status,
+                        dense_error,
+                        lexical_status,
+                        lexical_error,
+                        updated_at
+                    FROM evidence_indexing_status
+                    WHERE thread_id = ?
+                    ORDER BY updated_at ASC, evidence_id ASC
+                    LIMIT ?
+                    """,
+                    (thread_id, limit),
+                ).fetchall()
+        finally:
+            connection.close()
+
+        return [EvidenceIndexingStatus(*row) for row in rows]
+
+    async def update_indexing_status(
+        self,
+        thread_id: str,
+        evidence_id: str,
+        *,
+        dense_status: str | None = None,
+        dense_error: str | None = None,
+        lexical_status: str | None = None,
+        lexical_error: str | None = None,
+    ) -> None:
+        self._validate_thread_id(thread_id)
+
+        if not isinstance(evidence_id, str) or not evidence_id.strip():
+            raise ValueError("evidence_id cannot be empty.")
+
+        if dense_status is None and lexical_status is None:
+            raise ValueError(
+                "At least one of dense_status or lexical_status is required."
+            )
+
+        if dense_status is not None and dense_status not in INDEXING_STATES:
+            raise ValueError(f"Invalid dense_status: {dense_status!r}")
+
+        if lexical_status is not None and lexical_status not in INDEXING_STATES:
+            raise ValueError(f"Invalid lexical_status: {lexical_status!r}")
+
+        await asyncio.to_thread(
+            self._update_indexing_status_sync,
+            thread_id,
+            evidence_id,
+            dense_status,
+            dense_error,
+            lexical_status,
+            lexical_error,
+        )
+
+    def _update_indexing_status_sync(
+        self,
+        thread_id: str,
+        evidence_id: str,
+        dense_status: str | None,
+        dense_error: str | None,
+        lexical_status: str | None,
+        lexical_error: str | None,
+    ) -> None:
+        connection = self._connect()
+
+        try:
+            with connection:
+                # Ensure a status row exists, without resetting existing state.
+                connection.execute(
+                    """
+                    INSERT INTO evidence_indexing_status (
+                        thread_id,
+                        evidence_id
+                    )
+                    VALUES (?, ?)
+                    ON CONFLICT (thread_id, evidence_id)
+                    DO NOTHING
+                    """,
+                    (thread_id, evidence_id),
+                )
+
+                if dense_status is not None:
+                    connection.execute(
+                        """
+                        UPDATE evidence_indexing_status
+                        SET
+                            dense_status = ?,
+                            dense_error = ?,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE thread_id = ? AND evidence_id = ?
+                        """,
+                        (
+                            dense_status,
+                            dense_error,
+                            thread_id,
+                            evidence_id,
+                        ),
+                    )
+
+                if lexical_status is not None:
+                    connection.execute(
+                        """
+                        UPDATE evidence_indexing_status
+                        SET
+                            lexical_status = ?,
+                            lexical_error = ?,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE thread_id = ? AND evidence_id = ?
+                        """,
+                        (
+                            lexical_status,
+                            lexical_error,
+                            thread_id,
+                            evidence_id,
+                        ),
+                    )
+        finally:
+            connection.close()
 
     @staticmethod
     def _validate_thread_id(thread_id: str) -> None:

@@ -163,3 +163,39 @@ class LexicalIndexer:
             raise LexicalIndexerError(
                 "SearchDocument batch contains duplicate document_id values."
             )
+
+    async def index_documents(
+        self,
+        *,
+        documents: list[SearchDocument],
+        evidence_count: int,
+        workspace_root: str | Path,
+    ) -> LexicalIndexingResult:
+        if not isinstance(documents, list):
+            raise TypeError("documents must be a list.")
+
+        if evidence_count < 0:
+            raise ValueError("evidence_count cannot be negative.")
+
+        if not documents:
+            return LexicalIndexingResult(
+                evidence_count=evidence_count,
+                document_count=0,
+            )
+
+        for index, document in enumerate(documents):
+            if not isinstance(document, SearchDocument):
+                raise TypeError(
+                    f"documents[{index}] must be a SearchDocument."
+                )
+
+        self._validate_document_ids(documents)
+
+        lexical_index = self.lexical_index_factory(workspace_root)
+
+        await lexical_index.upsert(documents=documents)
+
+        return LexicalIndexingResult(
+            evidence_count=evidence_count,
+            document_count=len(documents),
+        )

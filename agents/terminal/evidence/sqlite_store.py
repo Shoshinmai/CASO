@@ -12,6 +12,8 @@ from agents.terminal.evidence.models import EvidenceRecord
 
 from dataclasses import dataclass
 
+MAX_INDEXING_ERROR_CHARS = 2_000
+
 INDEXING_STATES = frozenset(
     {
         "pending",
@@ -447,6 +449,15 @@ class SQLiteEvidenceStore:
         if lexical_status is not None and lexical_status not in INDEXING_STATES:
             raise ValueError(f"Invalid lexical_status: {lexical_status!r}")
 
+        dense_error = self._bound_indexing_error(
+            dense_error,
+            field_name="dense_error",
+        )
+        lexical_error = self._bound_indexing_error(
+            lexical_error,
+            field_name="lexical_error",
+        )
+
         await asyncio.to_thread(
             self._update_indexing_status_sync,
             thread_id,
@@ -470,7 +481,25 @@ class SQLiteEvidenceStore:
 
         try:
             with connection:
-                # Ensure a status row exists, without resetting existing state.
+                # A status row may be created only for an existing
+                # authoritative EvidenceRecord. This also supports
+                # older EvidenceRecords that predate the status table.
+                evidence_exists = connection.execute(
+                    """
+                    SELECT 1
+                    FROM evidence_records
+                    WHERE thread_id = ? AND evidence_id = ?
+                    """,
+                    (thread_id, evidence_id),
+                ).fetchone()
+
+                if evidence_exists is None:
+                    raise LookupError(
+                        "Cannot update indexing status: "
+                        "the corresponding EvidenceRecord does not exist."
+                    )
+
+                # Create a missing status row without resetting existing state.
                 connection.execute(
                     """
                     INSERT INTO evidence_indexing_status (
@@ -521,6 +550,20 @@ class SQLiteEvidenceStore:
                     )
         finally:
             connection.close()
+
+    @staticmethod
+    def _bound_indexing_error(
+        error: str | None,
+        *,
+        field_name: str,
+    ) -> str | None:
+        if error is None:
+            return None
+
+        if not isinstance(error, str):
+            raise TypeError(f"{field_name} must be a string or None.")
+
+        return error[:MAX_INDEXING_ERROR_CHARS]
 
     @staticmethod
     def _validate_thread_id(thread_id: str) -> None:

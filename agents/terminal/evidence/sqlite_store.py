@@ -10,9 +10,13 @@ from platformdirs import user_data_dir
 
 from agents.terminal.evidence.models import EvidenceRecord
 
-from dataclasses import dataclass
+from agents.terminal.evidence.store import (
+    EvidenceIndexingStatus,
+    EvidencePageItem,
+)
 
 MAX_INDEXING_ERROR_CHARS = 2_000
+MAX_EVIDENCE_PAGE_SIZE = 500
 STORE_SEQUENCE_METADATA_KEY = "next_store_sequence"
 
 INDEXING_STATES = frozenset(
@@ -23,18 +27,6 @@ INDEXING_STATES = frozenset(
         "failed",
     }
 )
-
-
-@dataclass(frozen=True, slots=True)
-class EvidenceIndexingStatus:
-    thread_id: str
-    evidence_id: str
-    dense_status: str
-    dense_error: str | None
-    lexical_status: str
-    lexical_error: str | None
-    updated_at: str
-
 
 def resolve_workspace_evidence_db_path(
     workspace_root: str | Path | None,
@@ -340,6 +332,55 @@ class SQLiteEvidenceStore:
             tool_name,
             limit,
         )
+        
+    async def get_page(
+        self,
+        thread_id: str,
+        *,
+        after_sequence: int = 0,
+        through_sequence: int | None = None,
+        resource_ref: str | None = None,
+        tool_name: str | None = None,
+        limit: int = 100,
+    ) -> list[EvidencePageItem]:
+        self._validate_thread_id(thread_id)
+
+        if (
+            not isinstance(after_sequence, int)
+            or isinstance(after_sequence, bool)
+            or after_sequence < 0
+        ):
+            raise ValueError("after_sequence must be a non-negative integer.")
+
+        if through_sequence is not None and (
+            not isinstance(through_sequence, int)
+            or isinstance(through_sequence, bool)
+            or through_sequence < 0
+        ):
+            raise ValueError(
+                "through_sequence must be a non-negative integer or None."
+            )
+
+        if limit < 1 or limit > MAX_EVIDENCE_PAGE_SIZE:
+            raise ValueError(
+                f"limit must be between 1 and {MAX_EVIDENCE_PAGE_SIZE}."
+            )
+
+        if (
+            through_sequence is not None
+            and through_sequence < after_sequence
+        ):
+            return []
+
+        return await asyncio.to_thread(
+            self._get_page_sync,
+            thread_id,
+            after_sequence,
+            through_sequence,
+            resource_ref,
+            tool_name,
+            limit,
+        )
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -588,6 +629,103 @@ class SQLiteEvidenceStore:
 
             if len(results) >= limit:
                 break
+
+        return results
+    
+    def _get_page_sync(
+        self,
+        thread_id: str,
+        after_sequence: int,
+        through_sequence: int | None,
+        resource_ref: str | None,
+        tool_name: str | None,
+        limit: int,
+    ) -> list[EvidencePageItem]:
+        connection = self._connect()
+
+        try:
+            conditions = [
+                "e.thread_id = ?",
+                "e.store_sequence > ?",
+            ]
+
+            params: list[object] = [
+                thread_id,
+                after_sequence,
+            ]
+
+            if through_sequence is not None:
+                conditions.append("e.store_sequence <= ?")
+                params.append(through_sequence)
+
+            if tool_name is not None:
+                conditions.append("e.tool_name = ?")
+                params.append(tool_name)
+
+            if resource_ref is not None:
+                conditions.append(
+                    """
+                    EXISTS (
+                        SELECT 1
+                        FROM json_each(
+                            e.record_json,
+                            '$.resource_refs'
+                        ) AS resource
+                        WHERE resource.value = ?
+                    )
+                    """
+                )
+                params.append(resource_ref)
+
+            params.append(limit)
+
+            rows = connection.execute(
+                f"""
+                SELECT
+                    e.store_sequence,
+                    e.record_json,
+
+                    s.thread_id,
+                    s.evidence_id,
+                    s.dense_status,
+                    s.dense_error,
+                    s.lexical_status,
+                    s.lexical_error,
+                    s.updated_at
+
+                FROM evidence_records AS e
+
+                LEFT JOIN evidence_indexing_status AS s
+                    ON s.thread_id = e.thread_id
+                   AND s.evidence_id = e.evidence_id
+
+                WHERE {" AND ".join(conditions)}
+
+                ORDER BY e.store_sequence ASC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+
+        finally:
+            connection.close()
+
+        results: list[EvidencePageItem] = []
+
+        for row in rows:
+            indexing_status = (
+                EvidenceIndexingStatus(*row[2:])
+                if row[2] is not None
+                else None
+            )
+
+            results.append(
+                EvidencePageItem(
+                    store_sequence=row[0],
+                    evidence=EvidenceRecord.model_validate_json(row[1]),
+                    indexing_status=indexing_status,
+                )
+            )
 
         return results
 

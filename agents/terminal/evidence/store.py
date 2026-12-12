@@ -1,10 +1,27 @@
+from dataclasses import dataclass
 from typing import Protocol
 
-from agents.terminal.evidence.models import (
-    EvidenceRecord,
-)
+from agents.terminal.evidence.models import EvidenceRecord
+from agents.terminal.evidence.sqlite_store import MAX_EVIDENCE_PAGE_SIZE
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceIndexingStatus:
+    thread_id: str
+    evidence_id: str
+    dense_status: str
+    dense_error: str | None
+    lexical_status: str
+    lexical_error: str | None
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class EvidencePageItem:
+    store_sequence: int
+    evidence: EvidenceRecord
+    indexing_status: EvidenceIndexingStatus | None
+    
 class EvidenceStore(Protocol):
     """
     Thread-scoped contract for retained evidence.
@@ -30,6 +47,17 @@ class EvidenceStore(Protocol):
         tool_name: str | None = None,
         limit: int = 100,
     ) -> list[EvidenceRecord]: ...
+    
+    async def get_page(
+        self,
+        thread_id: str,
+        *,
+        after_sequence: int = 0,
+        through_sequence: int | None = None,
+        resource_ref: str | None = None,
+        tool_name: str | None = None,
+        limit: int = 100,
+    ) -> list[EvidencePageItem]: ...
 
 
 class InMemoryEvidenceStore:
@@ -44,6 +72,8 @@ class InMemoryEvidenceStore:
             str,
             dict[str, EvidenceRecord],
         ] = {}
+        self._store_sequence = 0
+        self._sequences: dict[str, dict[str, int]] = {}
 
     async def add(
         self,
@@ -54,6 +84,12 @@ class InMemoryEvidenceStore:
             thread_id,
             {},
         )
+
+        if evidence.evidence_id not in thread_evidence:
+            self._store_sequence += 1
+            self._sequences.setdefault(thread_id, {})[
+                evidence.evidence_id
+            ] = self._store_sequence
 
         thread_evidence[evidence.evidence_id] = evidence
 
@@ -97,6 +133,79 @@ class InMemoryEvidenceStore:
 
             results.append(
                 evidence,
+            )
+
+            if len(results) >= limit:
+                break
+
+        return results
+    
+    async def get_page(
+        self,
+        thread_id: str,
+        *,
+        after_sequence: int = 0,
+        through_sequence: int | None = None,
+        resource_ref: str | None = None,
+        tool_name: str | None = None,
+        limit: int = 100,
+    ) -> list[EvidencePageItem]:
+        if after_sequence < 0:
+            raise ValueError("after_sequence cannot be negative.")
+
+        if through_sequence is not None and through_sequence < 0:
+            raise ValueError("through_sequence cannot be negative.")
+
+        if through_sequence is not None and through_sequence < after_sequence:
+            return []
+
+        if limit < 1 or limit > MAX_EVIDENCE_PAGE_SIZE:
+            raise ValueError(
+                f"limit must be between 1 and {MAX_EVIDENCE_PAGE_SIZE}."
+            )
+
+        thread_evidence = self._evidence.get(thread_id, {})
+        thread_sequences = self._sequences.get(thread_id, {})
+
+        results: list[EvidencePageItem] = []
+
+        ordered_ids = sorted(
+            thread_sequences,
+            key=thread_sequences.__getitem__,
+        )
+
+        for evidence_id in ordered_ids:
+            sequence = thread_sequences[evidence_id]
+
+            if sequence <= after_sequence:
+                continue
+
+            if (
+                through_sequence is not None
+                and sequence > through_sequence
+            ):
+                continue
+
+            evidence = thread_evidence[evidence_id]
+
+            if (
+                resource_ref is not None
+                and resource_ref not in evidence.resource_refs
+            ):
+                continue
+
+            if (
+                tool_name is not None
+                and evidence.provenance.tool_name != tool_name
+            ):
+                continue
+
+            results.append(
+                EvidencePageItem(
+                    store_sequence=sequence,
+                    evidence=evidence,
+                    indexing_status=None,
+                )
             )
 
             if len(results) >= limit:

@@ -2,7 +2,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from agents.terminal.evidence.models import EvidenceRecord
-from agents.terminal.evidence.sqlite_store import MAX_EVIDENCE_PAGE_SIZE
+
+MAX_EVIDENCE_PAGE_SIZE = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +22,8 @@ class EvidencePageItem:
     store_sequence: int
     evidence: EvidenceRecord
     indexing_status: EvidenceIndexingStatus | None
-    
+
+
 class EvidenceStore(Protocol):
     """
     Thread-scoped contract for retained evidence.
@@ -47,7 +49,7 @@ class EvidenceStore(Protocol):
         tool_name: str | None = None,
         limit: int = 100,
     ) -> list[EvidenceRecord]: ...
-    
+
     async def get_page(
         self,
         thread_id: str,
@@ -139,7 +141,7 @@ class InMemoryEvidenceStore:
                 break
 
         return results
-    
+
     async def get_page(
         self,
         thread_id: str,
@@ -150,19 +152,28 @@ class InMemoryEvidenceStore:
         tool_name: str | None = None,
         limit: int = 100,
     ) -> list[EvidencePageItem]:
-        if after_sequence < 0:
-            raise ValueError("after_sequence cannot be negative.")
+        if (
+            not isinstance(after_sequence, int)
+            or isinstance(after_sequence, bool)
+            or after_sequence < 0
+        ):
+            raise ValueError("after_sequence must be a non-negative integer.")
 
-        if through_sequence is not None and through_sequence < 0:
-            raise ValueError("through_sequence cannot be negative.")
+        if through_sequence is not None and (
+            not isinstance(through_sequence, int)
+            or isinstance(through_sequence, bool)
+            or through_sequence < 0
+        ):
+            raise ValueError("through_sequence must be a non-negative integer or None.")
+
+        if not isinstance(thread_id, str) or not thread_id.strip():
+            raise ValueError("thread_id cannot be empty.")
 
         if through_sequence is not None and through_sequence < after_sequence:
             return []
 
         if limit < 1 or limit > MAX_EVIDENCE_PAGE_SIZE:
-            raise ValueError(
-                f"limit must be between 1 and {MAX_EVIDENCE_PAGE_SIZE}."
-            )
+            raise ValueError(f"limit must be between 1 and {MAX_EVIDENCE_PAGE_SIZE}.")
 
         thread_evidence = self._evidence.get(thread_id, {})
         thread_sequences = self._sequences.get(thread_id, {})
@@ -180,24 +191,15 @@ class InMemoryEvidenceStore:
             if sequence <= after_sequence:
                 continue
 
-            if (
-                through_sequence is not None
-                and sequence > through_sequence
-            ):
+            if through_sequence is not None and sequence > through_sequence:
                 continue
 
             evidence = thread_evidence[evidence_id]
 
-            if (
-                resource_ref is not None
-                and resource_ref not in evidence.resource_refs
-            ):
+            if resource_ref is not None and resource_ref not in evidence.resource_refs:
                 continue
 
-            if (
-                tool_name is not None
-                and evidence.provenance.tool_name != tool_name
-            ):
+            if tool_name is not None and evidence.provenance.tool_name != tool_name:
                 continue
 
             results.append(

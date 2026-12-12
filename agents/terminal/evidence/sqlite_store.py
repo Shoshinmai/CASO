@@ -11,12 +11,12 @@ from platformdirs import user_data_dir
 from agents.terminal.evidence.models import EvidenceRecord
 
 from agents.terminal.evidence.store import (
+    MAX_EVIDENCE_PAGE_SIZE,
     EvidenceIndexingStatus,
     EvidencePageItem,
 )
 
 MAX_INDEXING_ERROR_CHARS = 2_000
-MAX_EVIDENCE_PAGE_SIZE = 500
 STORE_SEQUENCE_METADATA_KEY = "next_store_sequence"
 
 INDEXING_STATES = frozenset(

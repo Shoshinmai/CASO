@@ -6243,3 +6243,75 @@ This is a source-level dependency defect identified by inspection; it has not be
 
 **Current conclusion:** B6.1 and B6.2 have source implementations. B6.2 has a blocking circular import that must be corrected before it is considered integration-ready. Neither B6.1 nor B6.2 has been test-validated. B6.3–B6.5 remain outstanding; B7 remains deliberately deferred. The EvidenceStore remains authoritative, and dense/lexical indexes remain rebuildable projections. No tests were run and no runtime wiring was changed during this review.
 
+
+
+---
+
+# 84.29 R1.6-B B6.2 Follow-up Review and B6.3 Implementation — Thread Enumeration and High-Water Capture
+
+**Status:** Source review and implementation on `domain-expansion/knowledge-and-self-improvement-design` — December 12, 2026. No tests were run, in accordance with the deferred test phase. The known `store.py` / `sqlite_store.py` dependency cycle is intentionally left for the user to resolve.
+
+## A. B6.2 follow-up review
+
+The latest source was reviewed after the in-memory validation changes. The two requested parity fixes are present in `InMemoryEvidenceStore.get_page()`:
+
+- `after_sequence` and `through_sequence` reject booleans, non-integers, and negative values, matching SQLite's strict cursor validation.
+- `thread_id` must be a non-empty string, matching the SQLite implementation.
+
+The method also retains the bounded page-size check and the existing exclusive-lower/inclusive-upper cursor semantics.
+
+**Remaining known issue:** the module dependency cycle remains present in the current import graph. This is deliberately not changed in this implementation because the user has taken ownership of that correction. B6.2 must not be treated as import-validated until that work and the deferred test pass are complete.
+
+## B. B6.3 contract
+
+B6.3 adds a read-only EvidenceStore operation that returns one high-water boundary for every thread containing Evidence:
+
+`list_thread_high_water_marks() -> list[EvidenceThreadHighWaterMark]`
+
+Each immutable `EvidenceThreadHighWaterMark` contains:
+
+- `thread_id`: the LangGraph thread whose Evidence is included;
+- `high_water_sequence`: the maximum persisted `store_sequence` for that thread at capture time.
+
+The returned list is sorted by `thread_id` for deterministic enumeration. Threads without Evidence are omitted because there is no Evidence sequence to backfill.
+
+## C. SQLite implementation
+
+`SQLiteEvidenceStore.list_thread_high_water_marks()` delegates the synchronous database operation through `asyncio.to_thread`, preserving the asynchronous store interface.
+
+The synchronous implementation uses one grouped SQL statement:
+
+```sql
+SELECT
+    thread_id,
+    MAX(store_sequence) AS high_water_sequence
+FROM evidence_records
+GROUP BY thread_id
+ORDER BY thread_id ASC
+```
+
+This gives the caller a consistent statement-level database snapshot of thread IDs and their maximum sequence values. The resulting per-thread high-water value can be passed to B6.2's `get_page(through_sequence=...)` on every page for that thread. Evidence inserted after the snapshot receives a greater workspace-wide sequence and is excluded from that thread's bounded backfill.
+
+The operation does not mutate Evidence, indexing status, or runtime state.
+
+## D. In-memory implementation
+
+`InMemoryEvidenceStore` implements the same protocol by computing the maximum sequence from each non-empty thread's sequence map and returning the results sorted by thread ID. This remains a process-local implementation; it does not claim persistence across process restarts.
+
+## E. Files and reviewed revisions
+
+- `agents/terminal/evidence/store.py` — B6.2 validation parity plus `EvidenceThreadHighWaterMark`, protocol method, and in-memory implementation. Blob: `feb06c85b81d66d365b7b3ce3f7a46aae9b47f81`.
+- `agents/terminal/evidence/sqlite_store.py` — SQLite high-water capture API and grouped query. Blob: `57407194b5b0eff765f11b4936942156e8cd854b`.
+
+## F. Updated B6 status and next work order
+
+| Work item | Current source status | Remaining gate |
+|---|---|---|
+| B6.1 — Monotonic sequence migration/allocation | Implemented | Deferred migration, idempotence, concurrency, and upsert tests |
+| B6.2 — Bounded keyset page API | Implemented; in-memory validation parity fixes present | User-owned import-cycle correction; deferred query/JSON1/page tests |
+| B6.3 — Thread enumeration and high-water capture | Implemented in SQLite and in-memory stores | Deferred snapshot/concurrent-insert and protocol tests |
+| B6.4 — Durable per-thread checkpoints | Not implemented | Add checkpoint schema and read/write contract |
+| B6.5 — Resumable backfill runner | Not implemented | Add bounded page processing, missing-status handling, retry, and conservative checkpoint advancement |
+| B7 — Runtime indexing integration | Deliberately deferred | Only after B4–B6 implementation and validation |
+
+**Current conclusion:** B6.1–B6.3 now have source implementations, but remain unvalidated. B6.2's import cycle is still outstanding and is explicitly assigned to the user. Next is B6.4 durable checkpoints, followed by B6.5 resumable backfill. B7 remains deferred. No tests were run and no runtime wiring was changed.

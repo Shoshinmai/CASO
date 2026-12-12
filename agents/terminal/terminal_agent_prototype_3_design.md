@@ -6101,3 +6101,63 @@ Recommended order from this review:
 5. Only then implement B7 at the shared post-persistence capability boundary.
 
 **Current conclusion:** B4 and B5 have source implementations on the branch, but remain untested. B6 is not implemented, B7 remains intentionally deferred, and R1.6-B is not complete. The authoritative EvidenceStore remains the source of truth; dense and lexical indexes remain rebuildable projections. No tests were run and no runtime wiring was changed as part of this review.
+
+---
+
+# 84.27 R1.6-B B6.1 Implementation Review — Sequence Migration Present, B6.2–B6.5 Outstanding
+
+**Status:** Read-only review of the pushed branch `domain-expansion/knowledge-and-self-improvement-design` — December 12, 2026. This section supersedes the B6 status and next-work-order statements in Section 84.26. The review covers source implementation only; no tests were run.
+
+## A. Files reviewed
+
+- `agents/terminal/evidence/sqlite_store.py`
+- `agents/terminal/evidence/store.py`
+- `agents/terminal/evidence/models.py`
+- `agents/terminal/retrieval/indexing_coordinator.py`
+
+The latest reviewed `sqlite_store.py` blob is `ba2751496a62a9e4a7dc83ee54c248d53378db57`.
+
+## B. B6.1 — Monotonic sequence migration and allocation are implemented
+
+The current `SQLiteEvidenceStore` source now includes:
+
+1. **Sequence metadata key.** `STORE_SEQUENCE_METADATA_KEY` identifies the next workspace-database-wide sequence value in `evidence_store_metadata`.
+2. **Schema migration.** `_ensure_store_sequence_schema()` detects whether the sequence column, metadata table/counter, and named sequence index exist. If the migration is needed, it acquires a write transaction, rebuilds `evidence_records` with a non-null unique `store_sequence`, and assigns existing records deterministic sequence values using `ROW_NUMBER()` ordered by `created_at`, `thread_id`, and `evidence_id`.
+3. **Index and metadata setup.** The migration recreates the thread/tool index, creates the named unique sequence index, creates `evidence_store_metadata`, and initializes or advances the next-sequence counter to at least `MAX(store_sequence) + 1`.
+4. **Connection integration.** `_connect()` invokes the migration helper after creating the existing Evidence and indexing-status tables. The helper has a fast path when its expected schema objects and counter are already present.
+5. **Serialized allocation.** `_allocate_store_sequence()` chooses the greater of the persisted next value and `MAX(store_sequence) + 1`, advances the metadata counter, and returns the allocated value.
+6. **Sequence-preserving upsert.** `_add_sync()` starts a `BEGIN IMMEDIATE` transaction. New Evidence receives an allocated sequence; an existing `(thread_id, evidence_id)` retains its current sequence. The upsert deliberately does not update `store_sequence`. Evidence persistence and pending indexing-status creation remain in the same transaction.
+
+**Assessment:** B6.1 is implemented in the pushed source. Its core invariants are represented correctly: deterministic legacy ordering, a persisted monotonic counter, serialized allocation, and stable sequence identity across Evidence upserts.
+
+## C. Review notes and non-blocking cleanup
+
+1. **Redundant unique indexing.** The rebuilt table declares `store_sequence INTEGER NOT NULL UNIQUE`, which causes SQLite to create an automatic unique index. The migration then creates a second named unique index on the same column. This is redundant storage and write overhead. Prefer either retaining the table-level `UNIQUE` constraint and checking for its autoindex, or removing the inline `UNIQUE` and keeping the named index. The current implementation still enforces uniqueness.
+2. **Migration compatibility.** The migration uses `ROW_NUMBER()`, which requires SQLite 3.25.0 or newer. Confirm the project's minimum supported SQLite runtime before declaring compatibility with older Python distributions.
+3. **One-time table rebuild.** The first connection to a legacy database performs a full table rebuild. This is an expected one-time migration cost, but it should be exercised against a populated legacy database in the deferred test pass.
+4. **Existing list behavior is unchanged.** The legacy `list()` method still orders by `rowid` and performs the resource-reference filter in Python. That is outside B6.1 and remains to be replaced or supplemented by the bounded page API in B6.2.
+5. **Formatting only.** There are a few whitespace/import-order nits around the new methods; they do not affect the sequence semantics.
+
+No blocking source-level defect was identified in the reviewed B6.1 path. The migration and concurrent-writer behavior remain unverified until tests are run.
+
+## D. B6 status after this review
+
+| Work item | Current branch status | Remaining gate |
+|---|---|---|
+| B6.1 — Sequence schema migration and allocation | Implementation present | Test legacy migration, idempotence, concurrent allocation, and upsert preservation |
+| B6.2 — Bounded keyset page API | Not implemented | Add SQL-bounded, thread-scoped page reads using `store_sequence` and optional status left join |
+| B6.3 — Thread enumeration and high-water capture | Not implemented | Add thread enumeration and fixed per-thread high-water capture |
+| B6.4 — Durable checkpoints | Not implemented | Add checkpoint schema and read/write API with cursor/high-water state |
+| B6.5 — Resumable backfill runner | Not implemented | Add page processing, missing-status detection, retry behavior, and conservative checkpoint advancement |
+
+## E. Updated next work order
+
+1. Proceed to **B6.2 — bounded keyset page API**. Keep page reads thread-scoped, apply filters and limits in SQL, order by `store_sequence`, and return the stored sequence alongside the EvidenceRecord and optional indexing status.
+2. Implement B6.3 high-water capture and thread enumeration after the page contract is settled.
+3. Implement B6.4 durable checkpoints.
+4. Implement B6.5 backfill orchestration and page-level checkpoint rules.
+5. Run the deferred B4–B6 focused tests after the code patches are complete.
+6. Only after B4–B6 are validated, proceed to B7 shared capability-flow integration.
+
+**Current conclusion:** B4 and B5 source implementations are present but remain untested. B6.1 is now implemented but untested. B6.2–B6.5 remain outstanding. B7 remains deliberately deferred. The EvidenceStore remains authoritative; dense and lexical indexes remain rebuildable projections. No tests were run and no runtime wiring was changed during this review.
+

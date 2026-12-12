@@ -14,6 +14,7 @@ from agents.terminal.evidence.store import (
     MAX_EVIDENCE_PAGE_SIZE,
     EvidenceIndexingStatus,
     EvidencePageItem,
+    EvidenceThreadHighWaterMark,
 )
 
 MAX_INDEXING_ERROR_CHARS = 2_000
@@ -382,6 +383,15 @@ class SQLiteEvidenceStore:
             limit,
         )
 
+    async def list_thread_high_water_marks(
+        self,
+    ) -> list[EvidenceThreadHighWaterMark]:
+        """Capture the current high-water sequence for every non-empty thread."""
+
+        return await asyncio.to_thread(
+            self._list_thread_high_water_marks_sync,
+        )
+
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -728,6 +738,35 @@ class SQLiteEvidenceStore:
             )
 
         return results
+
+    def _list_thread_high_water_marks_sync(
+        self,
+    ) -> list[EvidenceThreadHighWaterMark]:
+        """Read thread IDs and their high-water marks in one SQL snapshot."""
+
+        connection = self._connect()
+
+        try:
+            rows = connection.execute(
+                """
+                SELECT
+                    thread_id,
+                    MAX(store_sequence) AS high_water_sequence
+                FROM evidence_records
+                GROUP BY thread_id
+                ORDER BY thread_id ASC
+                """
+            ).fetchall()
+        finally:
+            connection.close()
+
+        return [
+            EvidenceThreadHighWaterMark(
+                thread_id=row[0],
+                high_water_sequence=row[1],
+            )
+            for row in rows
+        ]
 
     async def get_indexing_status(
         self,

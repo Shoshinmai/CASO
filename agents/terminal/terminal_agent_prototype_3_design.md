@@ -6161,3 +6161,85 @@ No blocking source-level defect was identified in the reviewed B6.1 path. The mi
 
 **Current conclusion:** B4 and B5 source implementations are present but remain untested. B6.1 is now implemented but untested. B6.2–B6.5 remain outstanding. B7 remains deliberately deferred. The EvidenceStore remains authoritative; dense and lexical indexes remain rebuildable projections. No tests were run and no runtime wiring was changed during this review.
 
+---
+
+# 84.28 R1.6-B B6.2 Repository Review — Page API Present, Import Cycle Must Be Fixed
+
+**Status:** Read-only review of the pushed branch `domain-expansion/knowledge-and-self-improvement-design` — December 12, 2026. This section supersedes the B6.2 status and next-work-order statements in Sections 84.26–84.27. Source was inspected; no tests were run and no implementation code was changed during this review.
+
+## A. Files reviewed
+
+- `agents/terminal/evidence/sqlite_store.py` — blob `084309dd931fedddfdfda2a44d476396704d79f2`
+- `agents/terminal/evidence/store.py` — blob `36ebee72eba72e7bcb0b31309dee15ca6102b6f4`
+- `agents/terminal/evidence/models.py`
+- This design report — prior blob `aa1031fddd57094692ed66547caba84bed243f98`
+
+## B. B6.2 — Bounded page API is present in source
+
+The current source adds the following contract types in `evidence/store.py`:
+
+- `EvidenceIndexingStatus`: dense and lexical status/error fields and update timestamp.
+- `EvidencePageItem`: `store_sequence`, `EvidenceRecord`, and optional `indexing_status`.
+
+The `EvidenceStore` protocol now declares `get_page()` with:
+
+- mandatory `thread_id`;
+- exclusive `after_sequence` cursor;
+- optional inclusive `through_sequence` upper bound;
+- optional `resource_ref` and `tool_name` filters;
+- bounded `limit`.
+
+The SQLite implementation in `sqlite_store.py` now includes:
+
+1. An async `get_page()` wrapper with cursor/upper-bound validation and a maximum page size of 500.
+2. A synchronous `_get_page_sync()` implementation.
+3. SQL predicates for thread, sequence cursor, optional high-water bound, tool name, and resource reference.
+4. A `LEFT JOIN` to `evidence_indexing_status`, so Evidence rows without status are retained and represented with `indexing_status=None`.
+5. Ascending `store_sequence` ordering and SQL `LIMIT`, with only the selected page materialized into Python.
+6. A corresponding process-local `InMemoryEvidenceStore.get_page()` implementation, with process-local sequence allocation and no persisted indexing status.
+
+**Assessment:** The intended B6.2 page behavior is represented in the current source. However, the implementation has a blocking module import cycle (see Section C), so B6.2 should be treated as **written but not integration-ready** until that is fixed and import behavior is verified.
+
+## C. Blocking issue — circular import between store modules
+
+Current imports create this cycle:
+
+- `sqlite_store.py` imports `EvidenceIndexingStatus` and `EvidencePageItem` from `evidence.store`.
+- `evidence.store` imports `MAX_EVIDENCE_PAGE_SIZE` from `evidence.sqlite_store`.
+
+When either module is imported first, Python may encounter the other module while it is only partially initialized. In particular, importing `sqlite_store.py` starts importing `store.py`, which then tries to import `MAX_EVIDENCE_PAGE_SIZE` from the still-initializing `sqlite_store.py`. That name has not yet been defined at the point the import is attempted.
+
+**Required correction:** Move `MAX_EVIDENCE_PAGE_SIZE` into `evidence/store.py` (the contract-owning module) or a separate dependency-neutral constants module. Then have `sqlite_store.py` import the constant and the shared dataclasses from `store.py`. Do not make `store.py` depend on the SQLite implementation.
+
+This is a source-level dependency defect identified by inspection; it has not been confirmed by running an import or test.
+
+## D. Additional review notes
+
+1. **JSON1 dependency.** The resource-reference predicate uses SQLite `json_each(e.record_json, '$.resource_refs')`. This correctly keeps filtering inside SQL, but requires SQLite JSON functionality. Confirm availability in the supported Python/SQLite runtime during the deferred test phase.
+2. **In-memory validation parity.** The SQLite method explicitly rejects booleans and non-integers for sequence cursors. The in-memory implementation only checks whether the values are less than zero; values such as booleans or strings can therefore behave differently or raise incidental Python errors. Align its validation with the SQLite method.
+3. **Thread ID validation parity.** SQLite validates `thread_id`; the in-memory `get_page()` does not. Align behavior with the shared EvidenceStore contract.
+4. **Missing status behavior.** The SQLite `LEFT JOIN` correctly distinguishes a missing status row from a row whose dense/lexical states are pending. This is important for backfill reconciliation.
+5. **Page cursor semantics.** The query uses `store_sequence > after_sequence` and, when supplied, `store_sequence <= through_sequence`. The upper bound is intentionally ready for B6.3; B6.2 itself does not capture a high-water mark.
+6. **Legacy `list()` unchanged.** The existing `list()` still uses `rowid` and Python-side resource filtering. B6.2 adds a new page API; it does not silently change the behavior of existing callers.
+
+## E. Updated B6 status
+
+| Work item | Current branch status | Remaining gate |
+|---|---|---|
+| B6.1 — Sequence migration and allocation | Implemented in source | Deferred migration/idempotence/concurrency/upsert tests |
+| B6.2 — Bounded keyset page API | Implemented in source; blocked by circular import | Fix dependency direction; align in-memory validation; verify JSON1 and query behavior |
+| B6.3 — Thread enumeration and high-water capture | Not implemented | Add enumeration and fixed per-thread high-water capture |
+| B6.4 — Durable checkpoints | Not implemented | Add durable checkpoint schema and read/write contract |
+| B6.5 — Resumable backfill runner | Not implemented | Add page processing, missing-status handling, retry and conservative checkpoint advancement |
+
+## F. Next work order
+
+1. Fix the B6.2 import cycle by moving the page-size constant out of `sqlite_store.py` and keeping the dependency direction `sqlite_store -> store`, never `store -> sqlite_store`.
+2. Align `InMemoryEvidenceStore.get_page()` input validation with SQLite.
+3. Once the user has completed the remaining code patches, run the deferred import and B4–B6 focused tests, including JSON1 support and page boundary/filter/status cases.
+4. Then proceed to B6.3 thread enumeration and high-water capture.
+5. Continue with B6.4 checkpoints and B6.5 resumable backfill.
+6. Keep B7 runtime integration deferred until B4–B6 are implemented and validated.
+
+**Current conclusion:** B6.1 and B6.2 have source implementations. B6.2 has a blocking circular import that must be corrected before it is considered integration-ready. Neither B6.1 nor B6.2 has been test-validated. B6.3–B6.5 remain outstanding; B7 remains deliberately deferred. The EvidenceStore remains authoritative, and dense/lexical indexes remain rebuildable projections. No tests were run and no runtime wiring was changed during this review.
+

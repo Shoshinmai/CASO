@@ -24,6 +24,14 @@ class EvidencePageItem:
     indexing_status: EvidenceIndexingStatus | None
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceThreadHighWaterMark:
+    """Fixed Evidence sequence boundary captured for one thread."""
+
+    thread_id: str
+    high_water_sequence: int
+
+
 class EvidenceStore(Protocol):
     """
     Thread-scoped contract for retained evidence.
@@ -60,6 +68,10 @@ class EvidenceStore(Protocol):
         tool_name: str | None = None,
         limit: int = 100,
     ) -> list[EvidencePageItem]: ...
+
+    async def list_thread_high_water_marks(
+        self,
+    ) -> list[EvidenceThreadHighWaterMark]: ...
 
 
 class InMemoryEvidenceStore:
@@ -214,3 +226,22 @@ class InMemoryEvidenceStore:
                 break
 
         return results
+
+    async def list_thread_high_water_marks(
+        self,
+    ) -> list[EvidenceThreadHighWaterMark]:
+        """Return each non-empty thread and its current maximum sequence."""
+
+        snapshots = [
+            EvidenceThreadHighWaterMark(
+                thread_id=thread_id,
+                high_water_sequence=max(thread_sequences.values()),
+            )
+            for thread_id, thread_sequences in self._sequences.items()
+            if thread_sequences
+        ]
+
+        return sorted(
+            snapshots,
+            key=lambda snapshot: snapshot.thread_id,
+        )

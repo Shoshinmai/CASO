@@ -13,6 +13,7 @@ from agents.terminal.evidence.models import EvidenceRecord
 from dataclasses import dataclass
 
 MAX_INDEXING_ERROR_CHARS = 2_000
+STORE_SEQUENCE_METADATA_KEY = "next_store_sequence"
 
 INDEXING_STATES = frozenset(
     {
@@ -75,6 +76,223 @@ class SQLiteEvidenceStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self.path = Path(db_path).expanduser()
+        
+    def _ensure_store_sequence_schema(
+        self,
+        connection: sqlite3.Connection,
+    ) -> None:
+        """Migrate Evidence storage to use a persisted monotonic sequence."""
+
+        columns = {
+            row[1]
+            for row in connection.execute(
+                "PRAGMA table_info(evidence_records)"
+            ).fetchall()
+        }
+
+        metadata_table_exists = connection.execute(
+            """
+            SELECT 1
+            FROM sqlite_master
+            WHERE type = 'table'
+              AND name = 'evidence_store_metadata'
+            """
+        ).fetchone() is not None
+
+        sequence_index_exists = connection.execute(
+            """
+            SELECT 1
+            FROM sqlite_master
+            WHERE type = 'index'
+              AND name = 'idx_evidence_records_store_sequence'
+            """
+        ).fetchone() is not None
+
+        counter_exists = False
+
+        if metadata_table_exists:
+            counter_exists = connection.execute(
+                """
+                SELECT 1
+                FROM evidence_store_metadata
+                WHERE metadata_key = ?
+                """,
+                (STORE_SEQUENCE_METADATA_KEY,),
+            ).fetchone() is not None
+
+        if (
+            "store_sequence" in columns
+            and metadata_table_exists
+            and sequence_index_exists
+            and counter_exists
+        ):
+            return
+
+        connection.execute("BEGIN IMMEDIATE")
+
+        try:
+            columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(evidence_records)"
+                ).fetchall()
+            }
+
+            # Migrate existing databases without relying on implicit rowid.
+            if "store_sequence" not in columns:
+                connection.execute(
+                    """
+                    CREATE TABLE evidence_records_migrated (
+                        thread_id TEXT NOT NULL,
+                        evidence_id TEXT NOT NULL,
+                        tool_name TEXT NOT NULL,
+                        record_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        store_sequence INTEGER NOT NULL UNIQUE,
+                        PRIMARY KEY (thread_id, evidence_id)
+                    )
+                    """
+                )
+
+                connection.execute(
+                    """
+                    INSERT INTO evidence_records_migrated (
+                        thread_id,
+                        evidence_id,
+                        tool_name,
+                        record_json,
+                        created_at,
+                        store_sequence
+                    )
+                    SELECT
+                        thread_id,
+                        evidence_id,
+                        tool_name,
+                        record_json,
+                        created_at,
+                        ROW_NUMBER() OVER (
+                            ORDER BY
+                                created_at ASC,
+                                thread_id ASC,
+                                evidence_id ASC
+                        )
+                    FROM evidence_records
+                    """
+                )
+
+                connection.execute(
+                    "DROP TABLE evidence_records"
+                )
+
+                connection.execute(
+                    """
+                    ALTER TABLE evidence_records_migrated
+                    RENAME TO evidence_records
+                    """
+                )
+
+            # Repair NULL sequence values if a partially migrated database
+            # is encountered.
+            null_count = connection.execute(
+                """
+                SELECT COUNT(*)
+                FROM evidence_records
+                WHERE store_sequence IS NULL
+                """
+            ).fetchone()[0]
+
+            if null_count:
+                max_sequence = connection.execute(
+                    """
+                    SELECT COALESCE(MAX(store_sequence), 0)
+                    FROM evidence_records
+                    """
+                ).fetchone()[0]
+
+                connection.execute(
+                    """
+                    WITH ranked AS (
+                        SELECT
+                            thread_id,
+                            evidence_id,
+                            ROW_NUMBER() OVER (
+                                ORDER BY
+                                    created_at ASC,
+                                    thread_id ASC,
+                                    evidence_id ASC
+                            ) AS row_number
+                        FROM evidence_records
+                        WHERE store_sequence IS NULL
+                    )
+                    UPDATE evidence_records
+                    SET store_sequence = (
+                        SELECT ? + ranked.row_number
+                        FROM ranked
+                        WHERE ranked.thread_id = evidence_records.thread_id
+                          AND ranked.evidence_id = evidence_records.evidence_id
+                    )
+                    WHERE store_sequence IS NULL
+                    """,
+                    (max_sequence,),
+                )
+
+            connection.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS
+                idx_evidence_records_store_sequence
+                ON evidence_records (store_sequence)
+                """
+            )
+
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS
+                idx_evidence_records_thread_tool
+                ON evidence_records (thread_id, tool_name)
+                """
+            )
+
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS evidence_store_metadata (
+                    metadata_key TEXT PRIMARY KEY,
+                    integer_value INTEGER NOT NULL
+                )
+                """
+            )
+
+            max_sequence = connection.execute(
+                """
+                SELECT COALESCE(MAX(store_sequence), 0)
+                FROM evidence_records
+                """
+            ).fetchone()[0]
+
+            connection.execute(
+                """
+                INSERT INTO evidence_store_metadata (
+                    metadata_key,
+                    integer_value
+                )
+                VALUES (?, ?)
+                ON CONFLICT (metadata_key)
+                DO UPDATE SET
+                    integer_value = MAX(
+                        evidence_store_metadata.integer_value,
+                        excluded.integer_value
+                    )
+                """,
+                (
+                    STORE_SEQUENCE_METADATA_KEY,
+                    max_sequence + 1,
+                ),
+            )
+
+            connection.commit()
+
+        except Exception:
+            connection.rollback()
+            raise
 
     async def add(
         self,
@@ -178,12 +396,59 @@ class SQLiteEvidenceStore:
                     PRIMARY KEY (thread_id, evidence_id)
                 )
             """)
+            self._ensure_store_sequence_schema(connection)
 
             return connection
 
         except Exception:
             connection.close()
             raise
+        
+    @staticmethod
+    def _allocate_store_sequence(
+        connection: sqlite3.Connection,
+    ) -> int:
+        """Allocate the next workspace-wide Evidence sequence."""
+
+        row = connection.execute(
+            """
+            SELECT integer_value
+            FROM evidence_store_metadata
+            WHERE metadata_key = ?
+            """,
+            (STORE_SEQUENCE_METADATA_KEY,),
+        ).fetchone()
+
+        max_sequence = connection.execute(
+            """
+            SELECT COALESCE(MAX(store_sequence), 0)
+            FROM evidence_records
+            """
+        ).fetchone()[0]
+
+        next_sequence = max(
+            row[0] if row is not None else 1,
+            max_sequence + 1,
+        )
+
+        connection.execute(
+            """
+            INSERT INTO evidence_store_metadata (
+                metadata_key,
+                integer_value
+            )
+            VALUES (?, ?)
+            ON CONFLICT (metadata_key)
+            DO UPDATE SET
+                integer_value = excluded.integer_value
+            """,
+            (
+                STORE_SEQUENCE_METADATA_KEY,
+                next_sequence + 1,
+            ),
+        )
+
+        return next_sequence
 
     def _add_sync(
         self,
@@ -194,15 +459,36 @@ class SQLiteEvidenceStore:
 
         try:
             with connection:
+                # Serialize sequence allocation across concurrent writers.
+                connection.execute("BEGIN IMMEDIATE")
+
+                existing = connection.execute(
+                    """
+                    SELECT store_sequence
+                    FROM evidence_records
+                    WHERE thread_id = ? AND evidence_id = ?
+                    """,
+                    (thread_id, evidence.evidence_id),
+                ).fetchone()
+
+                if existing is None:
+                    store_sequence = self._allocate_store_sequence(
+                        connection
+                    )
+                else:
+                    # Preserve the original ordering position on upsert.
+                    store_sequence = existing[0]
+
                 connection.execute(
                     """
                     INSERT INTO evidence_records (
                         thread_id,
                         evidence_id,
                         tool_name,
-                        record_json
+                        record_json,
+                        store_sequence
                     )
-                    VALUES (?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT (thread_id, evidence_id)
                     DO UPDATE SET
                         tool_name = excluded.tool_name,
@@ -213,6 +499,7 @@ class SQLiteEvidenceStore:
                         evidence.evidence_id,
                         evidence.provenance.tool_name,
                         evidence.model_dump_json(),
+                        store_sequence,
                     ),
                 )
 
@@ -228,6 +515,7 @@ class SQLiteEvidenceStore:
                     """,
                     (thread_id, evidence.evidence_id),
                 )
+
         finally:
             connection.close()
 

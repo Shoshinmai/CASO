@@ -6427,3 +6427,131 @@ This is appropriate for a bounded historical backfill. It also means ongoing/new
 6. Keep R1.7 retrieval evaluation and R1.8 retrieval orchestration as later, separate work; R1.6-B is the agent-facing indexing/backfill substrate, not retrieval evaluation.
 
 **Current conclusion:** B4, B5, and B6.1–B6.5 now have source implementations in the inspected branch. B6.2's earlier import-cycle defect and B6.3's misplaced-return defect are corrected in the pushed source. B6.5 passes source review with no blocking issue identified; the configured-page-size defensive check has since been applied in commit 6c65e900303d10f0407fb3b26f302a9157bdb5a1 and remains untested. The entire B4–B6 implementation remains unvalidated because tests are still deferred. B7 remains deliberately deferred. No tests were run and no runtime wiring was changed.
+
+---
+
+# 84.31 R1.6-B B4–B6 Implementation Audit — Test Suite Passing, B7 Gate Review
+
+**Status:** Source audit of branch `domain-expansion/knowledge-and-self-improvement-design` — December 13, 2026. The user reports that the focused Evidence/retrieval test suite passes after the B6.5 runner tests were added. This review inspected the current pushed source and test files; tests were not independently executed as part of this audit. No runtime integration was performed.
+
+This section supersedes the remaining test-deferred statements in Section 84.30. It records the B4–B6 source audit and the user-reported test result. It does not claim that the real dense/lexical backends have been exercised in a production workspace or that B7 has been implemented.
+
+## A. Files reviewed
+
+- `agents/terminal/evidence/models.py`
+- `agents/terminal/evidence/store.py`
+- `agents/terminal/evidence/sqlite_store.py`
+- `agents/terminal/retrieval/backfill_runner.py`
+- `agents/terminal/retrieval/indexing_coordinator.py`
+- `agents/terminal/retrieval/contracts.py`
+- `agents/terminal/retrieval/search_document.py`
+- `agents/terminal/retrieval/dense_retriever/dense_indexer.py`
+- `agents/terminal/retrieval/lexical_retriever/lexical_indexer.py`
+- `agents/terminal/retrieval/lexical_retriever/lexical_sqlite.py`
+- `agents/terminal/evidence/test_sqlite_store.py`
+- `agents/terminal/retrieval/test_backfill_runner.py`
+- `agents/terminal/retrieval/lexical_retriever/test_lexical_indexer.py`
+
+## B. B4 — Indexing coordinator audit
+
+The current `EvidenceIndexingCoordinator` is the correct coordination boundary for agent-facing indexing:
+
+1. It accepts already-persisted `EvidenceRecord` objects and an explicit thread/workspace scope.
+2. It builds and validates SearchDocuments before dispatching projection writes.
+3. It treats an empty projection as `SKIPPED` for both dense and lexical indexes.
+4. It attempts dense and lexical indexing independently; one projection's exception does not prevent attempting the other.
+5. It checks the returned document count against the validated projection batch.
+6. It emits one typed outcome per EvidenceRecord and separately collects status-persistence errors.
+7. The batch-level failure model is explicit: a failed indexer batch marks all eligible Evidence in that batch failed for that projection. Deterministic document IDs and upsert semantics make retrying the batch viable.
+
+**Assessment:** B4's implementation and failure-isolation contract are present. The coordinator remains the intended entry point; callers should not bypass it and independently invoke the two indexers for the same Evidence batch.
+
+## C. B5 — Durable indexing-status audit
+
+The SQLite Evidence store maintains a separate status row for each EvidenceRecord, with independent dense and lexical states and bounded error text.
+
+Verified properties:
+
+- New Evidence and its initial pending status row are written in the same SQLite transaction.
+- Status updates validate the requested states and bound stored error strings to 2,000 characters.
+- A missing historical status row can be created for an existing EvidenceRecord without resetting an existing status.
+- The update path rejects status writes for a nonexistent EvidenceRecord, preventing normal API use from creating orphan status rows.
+- The B6 page query uses a `LEFT JOIN`, so historical Evidence with no status row remains visible to backfill as unindexed.
+- Dense and lexical status fields can be updated independently.
+
+**Assessment:** B5's durable status and historical reconciliation requirements are represented in source.
+
+## D. B6.1–B6.3 — Sequence, pagination, and high-water audit
+
+The current SQLite implementation uses a workspace-database-wide persisted `store_sequence`.
+
+- Legacy rows receive deterministic sequence values ordered by `created_at`, `thread_id`, and `evidence_id`.
+- New sequence allocation is serialized with `BEGIN IMMEDIATE` and a persisted metadata counter.
+- Evidence upserts preserve the original sequence.
+- `get_page()` uses an exclusive lower cursor, an optional inclusive high-water bound, SQL-side thread/tool/resource filters, ascending sequence order, and SQL `LIMIT`.
+- The status `LEFT JOIN` does not filter out Evidence that has no status row.
+- Resource filtering uses SQLite `json_each`; the user's passing local test run provides environment-level test evidence for this query path.
+- Thread high-water marks are captured by one grouped SQL query and returned in stable thread order.
+
+**Assessment:** B6.1–B6.3 are implemented with the intended bounded keyset semantics. A backfill checkpoint's high-water boundary is a snapshot: later Evidence is intentionally excluded from that checkpoint and must be covered by subsequent runtime indexing or a separately defined backfill generation.
+
+## E. B6.4–B6.5 — Checkpoint and runner audit
+
+The SQLite checkpoint implementation and runner preserve the conservative-resume contract:
+
+1. Checkpoint creation is idempotent and does not replace an existing snapshot boundary.
+2. The high-water sequence is immutable for a checkpoint.
+3. The cursor cannot move backwards or exceed the high-water sequence.
+4. A checkpoint cannot become completed before reaching its high-water sequence; completed state cannot regress.
+5. The runner captures thread high-water marks once per run and processes each thread sequentially.
+6. It skips Evidence whose dense and lexical statuses are both terminal (`indexed` or `skipped`).
+7. It requires exactly one coordinator outcome for every submitted EvidenceRecord and requires both projections to be terminal.
+8. It checks `status_persistence_errors` explicitly before saving the page cursor.
+9. The cursor advances only after the page has been processed and status persistence has succeeded.
+10. A failure is recorded per thread; later threads continue. A failed checkpoint can resume from its durable cursor.
+11. An empty page below high-water is treated as an inconsistency, not success.
+12. The configured page-size check protects the runner even if an alternate EvidenceStore implementation ignores the requested page limit.
+
+**Assessment:** B6.4–B6.5 implement the required durable checkpoint and retry behavior. The runner's sequential loop isolates failures between threads; it does not provide a distributed lease or exclusive lock against two independent runner processes targeting the same workspace database. Operationally, run one backfill runner per workspace database at a time. Upsert-based indexing makes replay safe, but concurrent-run coordination is not claimed by this phase.
+
+## F. Test status
+
+The user reports that all tests pass after adding the three additional B6.5 runner tests to `agents/terminal/retrieval/test_backfill_runner.py`.
+
+The added tests cover:
+
+- rejection of a page larger than the configured page size;
+- no cursor advancement when a projection outcome is failed;
+- retrying a page after a transient indexing failure.
+
+The existing runner tests also cover bounded paging, failed-checkpoint resume, completed-checkpoint skipping, thread isolation, status-persistence failure, empty-page failure, terminal-status skipping, and same-store enforcement. The SQLite store tests cover sequence allocation/migration, page semantics, status joins, high-water enumeration, and checkpoint invariants.
+
+**Validation qualification:** This is a user-reported passing test run, not an independently reproduced run in this review. The focused tests validate the contracts represented by the test doubles and SQLite store. They do not, by themselves, establish production-scale behavior or a full end-to-end run against configured external embedding and vector services.
+
+## G. Non-blocking contract and cleanup notes
+
+These are recorded for clarity; none invalidates the current B4–B6 test result.
+
+1. **Status-store protocol typing.** `EvidenceBackfillRunner` is annotated against `EvidenceStore` but also requires `update_indexing_status()` at runtime. The current `EvidenceStore` protocol does not declare that method; the coordinator has a separate `IndexingStatusStore` protocol. The SQLite implementation satisfies the requirement, while `InMemoryEvidenceStore` intentionally does not. Keep the durable runner on SQLite. A future type-contract cleanup could express the runner's combined store requirement explicitly.
+2. **Report success semantics.** `EvidenceIndexingReport.successful` reflects projection outcomes and does not include `status_persistence_errors`. The backfill runner correctly checks the latter separately. Any B7 caller must also inspect status-persistence errors, while still preserving the capability's successful result if indexing/status persistence fails.
+3. **Direct indexer empty-projection asymmetry.** The coordinator consistently maps a zero-document Evidence projection to `SKIPPED`. The direct Evidence-based dense and lexical indexer methods do not have identical behavior for a non-empty Evidence batch containing an empty projection. Continue using the coordinator as the agent-facing path so this policy is centralized.
+4. **In-memory store boundary.** `InMemoryEvidenceStore` provides process-local pagination and checkpoints but has no durable indexing-status persistence. It is not a supported backfill-runner store.
+5. **Minor cleanup.** The in-memory store source contains an unreachable return after `save_backfill_checkpoint()`. It has no effect on behavior and can be removed during a future cleanup-only patch.
+
+## H. B4–B6 status and B7 readiness
+
+| Work item | Audited status | Conclusion |
+|---|---|---|
+| B4 — Indexing coordinator | Implemented; user reports focused tests pass | Validated for the covered contracts |
+| B5 — Durable indexing status | Implemented in SQLite; user reports focused tests pass | Validated for the covered contracts |
+| B6.1 — Sequence migration/allocation | Implemented; SQLite tests reported passing | Validated for the covered contracts |
+| B6.2 — Bounded page API | Implemented; pagination/filter/status-join tests reported passing | Validated for the covered contracts |
+| B6.3 — Thread enumeration/high-water capture | Implemented; high-water tests reported passing | Validated for the covered contracts |
+| B6.4 — Durable checkpoints | Implemented; checkpoint tests reported passing | Validated for the covered contracts |
+| B6.5 — Resumable backfill runner | Implemented; runner tests reported passing | Validated for the covered contracts |
+| B7 — Runtime indexing integration | Not implemented | Next phase; keep deferred until its integration contract is reviewed |
+
+**Audit conclusion:** B4, B5, and B6.1–B6.5 have passed the reported focused test suite and the source audit found no blocking defect in their intended single-runner execution model. The EvidenceStore remains authoritative; dense and lexical indexes remain rebuildable projections. B7 may now be planned at the shared post-persistence capability boundary. Indexing and status-persistence failures must remain best-effort and must never turn a successfully persisted EvidenceRecord or successful capability execution into a failure.
+
+R1.7 retrieval evaluation and R1.8 retrieval orchestration remain separate later phases. This audit does not implement B7, change runtime architecture, or claim production-backend end-to-end validation.
+

@@ -6377,9 +6377,11 @@ The review checked the following behaviors against the current store and coordin
 
 **Assessment:** No blocking source-level correctness defect was identified in B6.5. The implementation follows the intended conservative-resume contract. This is not test validation.
 
-### Non-blocking hardening note
+### B6.5 configured-page-size hardening — applied
 
-_validate_page() rejects a page larger than the global MAX_EVIDENCE_PAGE_SIZE, but does not reject a page larger than this runner instance's configured self.page_size. The SQLite store honors the requested limit, so this does not affect the current SQLite path. Comparing the returned page length against self.page_size would make the runner's defensive contract stricter for alternate or faulty EvidenceStore implementations. This is a small hardening improvement, not a blocker for the reviewed SQLite implementation.
+After the source review, the runner was hardened in commit 6c65e900303d10f0407fb3b26f302a9157bdb5a1. The call to _validate_page() now passes the runner instance's configured self.page_size, and _validate_page() rejects a returned page larger than that configured limit. The global MAX_EVIDENCE_PAGE_SIZE guard remains as a second defensive boundary.
+
+This protects the runner contract even if an alternate or faulty EvidenceStore implementation ignores the requested page limit. The change is source-reviewed but remains untested.
 
 ## E. Snapshot and operational boundary
 
@@ -6406,7 +6408,7 @@ This is appropriate for a bounded historical backfill. It also means ongoing/new
 
 ## G. Next work order
 
-1. Apply the small B6.5 defensive page-size check noted above, if desired.
+1. The B6.5 configured-page-size hardening is now applied; no further B6.5 code patch is currently identified by this review.
 2. Finish any remaining R1.6-B code patches. Do not begin B7 runtime wiring yet.
 3. Once the code-patch phase is declared complete, run the deferred B4–B6 focused tests. Include at least:
    - module import checks, including the former circular-import path;
@@ -6424,4 +6426,4 @@ This is appropriate for a bounded historical backfill. It also means ongoing/new
 5. Only then proceed to B7 shared capability-flow integration, preserving the invariant that indexing failures never invalidate persisted Evidence or turn a successful capability execution into a failure.
 6. Keep R1.7 retrieval evaluation and R1.8 retrieval orchestration as later, separate work; R1.6-B is the agent-facing indexing/backfill substrate, not retrieval evaluation.
 
-**Current conclusion:** B4, B5, and B6.1–B6.5 now have source implementations in the inspected branch. B6.2's earlier import-cycle defect and B6.3's misplaced-return defect are corrected in the pushed source. B6.5 passes source review with no blocking issue identified; the configured-page-size defensive check is a non-blocking hardening opportunity. The entire B4–B6 implementation remains unvalidated because tests are still deferred. B7 remains deliberately deferred. No tests were run and no runtime wiring was changed.
+**Current conclusion:** B4, B5, and B6.1–B6.5 now have source implementations in the inspected branch. B6.2's earlier import-cycle defect and B6.3's misplaced-return defect are corrected in the pushed source. B6.5 passes source review with no blocking issue identified; the configured-page-size defensive check has since been applied in commit 6c65e900303d10f0407fb3b26f302a9157bdb5a1 and remains untested. The entire B4–B6 implementation remains unvalidated because tests are still deferred. B7 remains deliberately deferred. No tests were run and no runtime wiring was changed.

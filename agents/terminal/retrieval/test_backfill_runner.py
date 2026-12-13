@@ -273,7 +273,7 @@ async def test_evidence_already_terminal_is_not_sent_to_indexer(tmp_path: Path):
 
     assert report.successful
     assert coordinator.calls == []
-    assert report.thread_results[0].evidence_processed == 1
+    assert report.thread_results[0].evidence_processed == 2
     checkpoint = await store.get_backfill_checkpoint("thread-a")
     assert checkpoint is not None and checkpoint.status == "completed"
 

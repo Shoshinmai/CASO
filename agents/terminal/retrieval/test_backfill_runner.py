@@ -288,3 +288,139 @@ async def test_runner_rejects_coordinator_using_different_status_store(
 
     with pytest.raises(ValueError, match="same EvidenceStore"):
         make_runner(store, coordinator=coordinator)
+
+
+@pytest.mark.asyncio
+async def test_backfill_rejects_page_larger_than_configured_page_size(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    store = SQLiteEvidenceStore(tmp_path / "evidence.sqlite3")
+    for evidence_id in ("one", "two", "three"):
+        await store.add("thread-a", make_evidence(evidence_id))
+
+    original_get_page = store.get_page
+
+    async def oversized_page(*args, **kwargs):
+        # Deliberately violate the requested limit to exercise the runner guard.
+        return await original_get_page(
+            *args,
+            **{**kwargs, "limit": 3},
+        )
+
+    monkeypatch.setattr(store, "get_page", oversized_page)
+    runner, coordinator = make_runner(store, page_size=2)
+
+    report = await runner.run()
+
+    assert not report.successful
+    result = report.thread_results[0]
+    assert result.status == "failed"
+    assert "larger than the configured page size" in (result.error or "")
+    assert coordinator.calls == []
+
+    checkpoint = await store.get_backfill_checkpoint("thread-a")
+    assert checkpoint is not None
+    assert checkpoint.last_processed_sequence == 0
+    assert checkpoint.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_failed_projection_prevents_checkpoint_cursor_advance(
+    tmp_path: Path,
+):
+    store = SQLiteEvidenceStore(tmp_path / "evidence.sqlite3")
+    await store.add("thread-a", make_evidence("one"))
+
+    class FailedProjectionCoordinator:
+        status_store = store
+
+        async def index_evidence(
+            self,
+            *,
+            evidence_records: list[EvidenceRecord],
+            thread_id: str,
+            workspace_root: str | Path,
+        ) -> EvidenceIndexingReport:
+            outcomes = []
+            for evidence in evidence_records:
+                await store.update_indexing_status(
+                    thread_id,
+                    evidence.evidence_id,
+                    dense_status="failed",
+                    dense_error="simulated dense projection failure",
+                    lexical_status="indexed",
+                )
+                outcomes.append(
+                    EvidenceProjectionOutcome(
+                        evidence_id=evidence.evidence_id,
+                        dense=ProjectionOutcome(
+                            state=ProjectionState.FAILED,
+                            error="simulated dense projection failure",
+                        ),
+                        lexical=ProjectionOutcome(
+                            state=ProjectionState.INDEXED,
+                            document_count=1,
+                        ),
+                    )
+                )
+            return EvidenceIndexingReport(outcomes=tuple(outcomes))
+
+    runner = EvidenceBackfillRunner(
+        evidence_store=store,
+        indexing_coordinator=FailedProjectionCoordinator(),
+        workspace_root="test-workspace",
+        page_size=2,
+    )
+
+    report = await runner.run()
+
+    assert not report.successful
+    result = report.thread_results[0]
+    assert result.status == "failed"
+    assert "did not reach terminal" in (result.error or "")
+
+    checkpoint = await store.get_backfill_checkpoint("thread-a")
+    assert checkpoint is not None
+    assert checkpoint.last_processed_sequence == 0
+    assert checkpoint.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_backfill_retry_reprocesses_page_after_transient_indexing_failure(
+    tmp_path: Path,
+):
+    store = SQLiteEvidenceStore(tmp_path / "evidence.sqlite3")
+    await store.add("thread-a", make_evidence("one"))
+    await store.add("thread-a", make_evidence("two"))
+
+    coordinator = FakeIndexingCoordinator(
+        store,
+        fail_threads={"thread-a"},
+    )
+    runner, _ = make_runner(store, coordinator=coordinator, page_size=2)
+
+    first_report = await runner.run()
+
+    assert not first_report.successful
+    first_checkpoint = await store.get_backfill_checkpoint("thread-a")
+    assert first_checkpoint is not None
+    assert first_checkpoint.status == "failed"
+    assert first_checkpoint.last_processed_sequence == 0
+
+    # Simulate recovery of the indexing dependency and resume the same runner.
+    coordinator.fail_threads.clear()
+    second_report = await runner.run()
+
+    assert second_report.successful
+    assert second_report.thread_results[0].status == "completed"
+    assert coordinator.calls == [
+        ("thread-a", ["one", "two"]),
+        ("thread-a", ["one", "two"]),
+    ]
+
+    final_checkpoint = await store.get_backfill_checkpoint("thread-a")
+    assert final_checkpoint is not None
+    assert final_checkpoint.status == "completed"
+    assert final_checkpoint.last_processed_sequence == 2
+

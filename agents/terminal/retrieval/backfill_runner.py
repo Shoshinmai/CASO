@@ -194,6 +194,7 @@ class EvidenceBackfillRunner:
                     page,
                     after_sequence=checkpoint.last_processed_sequence,
                     high_water_sequence=checkpoint.high_water_sequence,
+                    page_size=self.page_size,
                 )
 
                 await self._process_page(
@@ -336,7 +337,13 @@ class EvidenceBackfillRunner:
         *,
         after_sequence: int,
         high_water_sequence: int,
+        page_size: int,
     ) -> None:
+        if len(page) > page_size:
+            raise RuntimeError(
+                "EvidenceStore returned a page larger than the configured page size."
+            )
+
         if len(page) > MAX_EVIDENCE_PAGE_SIZE:
             raise RuntimeError(
                 "EvidenceStore returned a page larger than the maximum page size."

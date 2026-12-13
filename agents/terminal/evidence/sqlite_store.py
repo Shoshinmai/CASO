@@ -31,6 +31,7 @@ INDEXING_STATES = frozenset(
     }
 )
 
+
 def resolve_workspace_evidence_db_path(
     workspace_root: str | Path | None,
 ) -> Path:
@@ -71,7 +72,22 @@ class SQLiteEvidenceStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self.path = Path(db_path).expanduser()
-        
+        self._initialize_journal_mode()
+
+    def _initialize_journal_mode(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+        connection = sqlite3.connect(
+            str(self.path),
+            timeout=30,
+        )
+
+        try:
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.execute("PRAGMA journal_mode = WAL")
+        finally:
+            connection.close()
+
     def _ensure_store_sequence_schema(
         self,
         connection: sqlite3.Connection,
@@ -85,35 +101,34 @@ class SQLiteEvidenceStore:
             ).fetchall()
         }
 
-        metadata_table_exists = connection.execute(
-            """
+        metadata_table_exists = connection.execute("""
             SELECT 1
             FROM sqlite_master
             WHERE type = 'table'
               AND name = 'evidence_store_metadata'
-            """
-        ).fetchone() is not None
+            """).fetchone() is not None
 
-        sequence_index_exists = connection.execute(
-            """
+        sequence_index_exists = connection.execute("""
             SELECT 1
             FROM sqlite_master
             WHERE type = 'index'
               AND name = 'idx_evidence_records_store_sequence'
-            """
-        ).fetchone() is not None
+            """).fetchone() is not None
 
         counter_exists = False
 
         if metadata_table_exists:
-            counter_exists = connection.execute(
-                """
+            counter_exists = (
+                connection.execute(
+                    """
                 SELECT 1
                 FROM evidence_store_metadata
                 WHERE metadata_key = ?
                 """,
-                (STORE_SEQUENCE_METADATA_KEY,),
-            ).fetchone() is not None
+                    (STORE_SEQUENCE_METADATA_KEY,),
+                ).fetchone()
+                is not None
+            )
 
         if (
             "store_sequence" in columns
@@ -135,8 +150,7 @@ class SQLiteEvidenceStore:
 
             # Migrate existing databases without relying on implicit rowid.
             if "store_sequence" not in columns:
-                connection.execute(
-                    """
+                connection.execute("""
                     CREATE TABLE evidence_records_migrated (
                         thread_id TEXT NOT NULL,
                         evidence_id TEXT NOT NULL,
@@ -146,11 +160,9 @@ class SQLiteEvidenceStore:
                         store_sequence INTEGER NOT NULL UNIQUE,
                         PRIMARY KEY (thread_id, evidence_id)
                     )
-                    """
-                )
+                    """)
 
-                connection.execute(
-                    """
+                connection.execute("""
                     INSERT INTO evidence_records_migrated (
                         thread_id,
                         evidence_id,
@@ -172,37 +184,28 @@ class SQLiteEvidenceStore:
                                 evidence_id ASC
                         )
                     FROM evidence_records
-                    """
-                )
+                    """)
 
-                connection.execute(
-                    "DROP TABLE evidence_records"
-                )
+                connection.execute("DROP TABLE evidence_records")
 
-                connection.execute(
-                    """
+                connection.execute("""
                     ALTER TABLE evidence_records_migrated
                     RENAME TO evidence_records
-                    """
-                )
+                    """)
 
             # Repair NULL sequence values if a partially migrated database
             # is encountered.
-            null_count = connection.execute(
-                """
+            null_count = connection.execute("""
                 SELECT COUNT(*)
                 FROM evidence_records
                 WHERE store_sequence IS NULL
-                """
-            ).fetchone()[0]
+                """).fetchone()[0]
 
             if null_count:
-                max_sequence = connection.execute(
-                    """
+                max_sequence = connection.execute("""
                     SELECT COALESCE(MAX(store_sequence), 0)
                     FROM evidence_records
-                    """
-                ).fetchone()[0]
+                    """).fetchone()[0]
 
                 connection.execute(
                     """
@@ -231,37 +234,29 @@ class SQLiteEvidenceStore:
                     (max_sequence,),
                 )
 
-            connection.execute(
-                """
+            connection.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS
                 idx_evidence_records_store_sequence
                 ON evidence_records (store_sequence)
-                """
-            )
+                """)
 
-            connection.execute(
-                """
+            connection.execute("""
                 CREATE INDEX IF NOT EXISTS
                 idx_evidence_records_thread_tool
                 ON evidence_records (thread_id, tool_name)
-                """
-            )
+                """)
 
-            connection.execute(
-                """
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS evidence_store_metadata (
                     metadata_key TEXT PRIMARY KEY,
                     integer_value INTEGER NOT NULL
                 )
-                """
-            )
+                """)
 
-            max_sequence = connection.execute(
-                """
+            max_sequence = connection.execute("""
                 SELECT COALESCE(MAX(store_sequence), 0)
                 FROM evidence_records
-                """
-            ).fetchone()[0]
+                """).fetchone()[0]
 
             connection.execute(
                 """
@@ -335,7 +330,7 @@ class SQLiteEvidenceStore:
             tool_name,
             limit,
         )
-        
+
     async def get_page(
         self,
         thread_id: str,
@@ -360,19 +355,12 @@ class SQLiteEvidenceStore:
             or isinstance(through_sequence, bool)
             or through_sequence < 0
         ):
-            raise ValueError(
-                "through_sequence must be a non-negative integer or None."
-            )
+            raise ValueError("through_sequence must be a non-negative integer or None.")
 
         if limit < 1 or limit > MAX_EVIDENCE_PAGE_SIZE:
-            raise ValueError(
-                f"limit must be between 1 and {MAX_EVIDENCE_PAGE_SIZE}."
-            )
+            raise ValueError(f"limit must be between 1 and {MAX_EVIDENCE_PAGE_SIZE}.")
 
-        if (
-            through_sequence is not None
-            and through_sequence < after_sequence
-        ):
+        if through_sequence is not None and through_sequence < after_sequence:
             return []
 
         return await asyncio.to_thread(
@@ -393,7 +381,7 @@ class SQLiteEvidenceStore:
         return await asyncio.to_thread(
             self._list_thread_high_water_marks_sync,
         )
-        
+
     async def get_backfill_checkpoint(
         self,
         thread_id: str,
@@ -444,7 +432,6 @@ class SQLiteEvidenceStore:
 
         try:
             connection.execute("PRAGMA busy_timeout = 30000")
-            connection.execute("PRAGMA journal_mode = WAL")
 
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS evidence_records (
@@ -489,7 +476,7 @@ class SQLiteEvidenceStore:
                     PRIMARY KEY (thread_id, evidence_id)
                 )
             """)
-            
+
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS evidence_backfill_checkpoints (
                     thread_id TEXT PRIMARY KEY,
@@ -525,7 +512,7 @@ class SQLiteEvidenceStore:
         except Exception:
             connection.close()
             raise
-        
+
     @staticmethod
     def _allocate_store_sequence(
         connection: sqlite3.Connection,
@@ -541,12 +528,10 @@ class SQLiteEvidenceStore:
             (STORE_SEQUENCE_METADATA_KEY,),
         ).fetchone()
 
-        max_sequence = connection.execute(
-            """
+        max_sequence = connection.execute("""
             SELECT COALESCE(MAX(store_sequence), 0)
             FROM evidence_records
-            """
-        ).fetchone()[0]
+            """).fetchone()[0]
 
         next_sequence = max(
             row[0] if row is not None else 1,
@@ -594,9 +579,7 @@ class SQLiteEvidenceStore:
                 ).fetchone()
 
                 if existing is None:
-                    store_sequence = self._allocate_store_sequence(
-                        connection
-                    )
+                    store_sequence = self._allocate_store_sequence(connection)
                 else:
                     # Preserve the original ordering position on upsert.
                     store_sequence = existing[0]
@@ -712,7 +695,7 @@ class SQLiteEvidenceStore:
                 break
 
         return results
-    
+
     def _get_page_sync(
         self,
         thread_id: str,
@@ -744,8 +727,7 @@ class SQLiteEvidenceStore:
                 params.append(tool_name)
 
             if resource_ref is not None:
-                conditions.append(
-                    """
+                conditions.append("""
                     EXISTS (
                         SELECT 1
                         FROM json_each(
@@ -754,8 +736,7 @@ class SQLiteEvidenceStore:
                         ) AS resource
                         WHERE resource.value = ?
                     )
-                    """
-                )
+                    """)
                 params.append(resource_ref)
 
             params.append(limit)
@@ -795,9 +776,7 @@ class SQLiteEvidenceStore:
 
         for row in rows:
             indexing_status = (
-                EvidenceIndexingStatus(*row[2:])
-                if row[2] is not None
-                else None
+                EvidenceIndexingStatus(*row[2:]) if row[2] is not None else None
             )
 
             results.append(
@@ -818,16 +797,14 @@ class SQLiteEvidenceStore:
         connection = self._connect()
 
         try:
-            rows = connection.execute(
-                """
+            rows = connection.execute("""
                 SELECT
                     thread_id,
                     MAX(store_sequence) AS high_water_sequence
                 FROM evidence_records
                 GROUP BY thread_id
                 ORDER BY thread_id ASC
-                """
-            ).fetchall()
+                """).fetchall()
         finally:
             connection.close()
 
@@ -838,7 +815,7 @@ class SQLiteEvidenceStore:
             )
             for row in rows
         ]
-        
+
     def _get_backfill_checkpoint_sync(
         self,
         thread_id: str,
@@ -910,9 +887,7 @@ class SQLiteEvidenceStore:
                 ).fetchone()
 
                 if row is None:
-                    raise RuntimeError(
-                        "Failed to initialize the backfill checkpoint."
-                    )
+                    raise RuntimeError("Failed to initialize the backfill checkpoint.")
 
         finally:
             connection.close()
@@ -957,14 +932,9 @@ class SQLiteEvidenceStore:
                     )
 
                 if checkpoint.last_processed_sequence < existing_cursor:
-                    raise ValueError(
-                        "last_processed_sequence cannot move backwards."
-                    )
+                    raise ValueError("last_processed_sequence cannot move backwards.")
 
-                if (
-                    existing_status == "completed"
-                    and checkpoint.status != "completed"
-                ):
+                if existing_status == "completed" and checkpoint.status != "completed":
                     raise ValueError(
                         "A completed checkpoint cannot return to an unfinished state."
                     )
@@ -1271,21 +1241,15 @@ class SQLiteEvidenceStore:
             raise TypeError(f"{field_name} must be a string or None.")
 
         return error[:MAX_INDEXING_ERROR_CHARS]
-    
+
     @staticmethod
     def _validate_checkpoint_sequence(
         value: int,
         *,
         field_name: str,
     ) -> None:
-        if (
-            not isinstance(value, int)
-            or isinstance(value, bool)
-            or value < 0
-        ):
-            raise ValueError(
-                f"{field_name} must be a non-negative integer."
-            )
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"{field_name} must be a non-negative integer.")
 
     @classmethod
     def _validate_checkpoint(
@@ -1293,9 +1257,7 @@ class SQLiteEvidenceStore:
         checkpoint: EvidenceBackfillCheckpoint,
     ) -> None:
         if not isinstance(checkpoint, EvidenceBackfillCheckpoint):
-            raise TypeError(
-                "checkpoint must be an EvidenceBackfillCheckpoint."
-            )
+            raise TypeError("checkpoint must be an EvidenceBackfillCheckpoint.")
 
         cls._validate_thread_id(checkpoint.thread_id)
 

@@ -100,7 +100,10 @@ class LexicalIndexer:
                 )
 
             if not projected_documents:
-                continue
+                raise LexicalIndexerError(
+                    "Document builder produced no SearchDocuments "
+                    f"for evidence_id '{evidence.evidence_id}'."
+                )
 
             for document in projected_documents:
                 if not isinstance(document, SearchDocument):
@@ -123,7 +126,7 @@ class LexicalIndexer:
                 documents.append(document)
 
         self._validate_document_ids(documents)
-        
+
         if not documents:
             return LexicalIndexingResult(
                 evidence_count=len(evidence_records),
@@ -192,9 +195,7 @@ class LexicalIndexer:
 
         for index, document in enumerate(documents):
             if not isinstance(document, SearchDocument):
-                raise TypeError(
-                    f"documents[{index}] must be a SearchDocument."
-                )
+                raise TypeError(f"documents[{index}] must be a SearchDocument.")
 
             if document.thread_id != thread_id:
                 raise LexicalIndexerError(

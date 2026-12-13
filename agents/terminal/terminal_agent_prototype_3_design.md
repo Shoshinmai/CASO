@@ -8,6 +8,30 @@
 
 ---
 
+## Future Improvements (Deferred)
+
+This section captures useful improvements identified during implementation or design discussions that are intentionally deferred so they do not expand the scope of the active milestone. These items are proposals, not current implementation requirements.
+
+### F1 — Projection-specific retry independent of backfill traversal
+
+**Origin:** R1.6-B B6 discussion — December 13, 2026.
+
+The current B6.5 runner uses a conservative page-checkpoint rule: it advances a thread cursor only after every Evidence record in the page has terminal outcomes for both dense and lexical projections and the corresponding status persistence has succeeded. If one projection fails while the other succeeds, the page is retried; idempotent index upserts make replay of the successful projection safe.
+
+A possible future optimization is to separate **backfill traversal progress** from **per-projection completion**:
+
+- Advance the traversal cursor once each Evidence record's per-projection outcomes have been durably recorded, even if one projection remains failed.
+- Preserve independent dense and lexical status for each Evidence record.
+- Add a way to query Evidence with a pending/failed projection, independently of the traversal cursor.
+- Retry only the failed projection, avoiding unnecessary repetition of a projection that has already succeeded.
+- Ensure status-persistence failures never allow the traversal cursor to move past work whose outcome cannot be reliably recovered.
+
+For example, if dense indexing succeeds and lexical indexing fails for Evidence records 61–80, the cursor could advance to 80 after those distinct outcomes are durably persisted. A later retry operation would select the failed lexical projection for those records without rewriting their successful dense entries.
+
+**Trade-off:** This may reduce redundant indexing work for large backfills, especially when one projection is expensive or intermittently unavailable. It introduces a separate incomplete-projection discovery/retry mechanism and a more complex recovery contract. The current conservative B6 behavior remains unchanged unless this improvement is explicitly designed, implemented, and tested in a later work item.
+
+---
+
 ## 0. Purpose of This Document
 
 This document is the living design record for **Terminal Agent Prototype 3**.
@@ -36,7 +60,7 @@ This summary is the current source of truth for phase status. Earlier implementa
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** implement **R1.6-B indexing integration** under the accepted R1.6-A contracts. R1.6-A design/contracts are recorded in Section 84.24. R1.5-A through R1.5-D are complete; the user reports the focused composed-pipeline tests and full retrieval suite pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: integrate through the existing capability/agentic-loop boundary, not by redesigning the runtime graph. R1.7 is the subsequent LangSmith-backed evaluation phase; R1.8 is the later retrieval-trigger/orchestration phase.
+**Immediate next step:** begin **R1.6-B B7 shared capability-flow integration** now that B4–B6 have been implemented, audited, and the focused test suite is user-reported passing. Invoke indexing after successful Evidence persistence at the shared `execute_selected_capability()` boundary; keep it best-effort and preserve the original capability outcome. R1.6-A design/contracts are recorded in Section 84.24. R1.5-A through R1.5-D are complete; the user reports the focused composed-pipeline tests and full retrieval suite pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: integrate through the existing capability/agentic-loop boundary, not by redesigning the runtime graph. R1.7 is the subsequent LangSmith-backed evaluation phase; R1.8 is the later retrieval-trigger/orchestration phase.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 

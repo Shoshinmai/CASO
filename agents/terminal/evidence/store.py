@@ -282,6 +282,10 @@ class InMemoryEvidenceStore:
             for thread_id, thread_sequences in self._sequences.items()
             if thread_sequences
         ]
+        return sorted(
+            snapshots,
+            key=lambda snapshot: snapshot.thread_id,
+        )
 
     async def get_backfill_checkpoint(
         self,

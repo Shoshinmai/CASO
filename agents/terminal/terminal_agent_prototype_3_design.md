@@ -6315,3 +6315,113 @@ The operation does not mutate Evidence, indexing status, or runtime state.
 | B7 — Runtime indexing integration | Deliberately deferred | Only after B4–B6 implementation and validation |
 
 **Current conclusion:** B6.1–B6.3 now have source implementations, but remain unvalidated. B6.2's import cycle is still outstanding and is explicitly assigned to the user. Next is B6.4 durable checkpoints, followed by B6.5 resumable backfill. B7 remains deferred. No tests were run and no runtime wiring was changed.
+
+
+---
+
+# 84.30 R1.6-B B6.4–B6.5 Repository Review — Durable Checkpoints and Resumable Backfill
+
+**Status:** Read-only implementation review of the pushed branch domain-expansion/knowledge-and-self-improvement-design — December 13, 2026. The B6.3 in-memory high-water return correction, B6.4 checkpoint implementation, and B6.5 backfill runner are present in the inspected branch. No tests were run, no runtime integration was performed, and no implementation code was changed during this review. This section supersedes the outstanding-work statements for B6.2–B6.5 in Sections 84.27–84.29.
+
+## A. Files and revisions reviewed
+
+- agents/terminal/retrieval/backfill_runner.py — blob d41c30684f10144d0735d077d60522ee95d9b8c2.
+- agents/terminal/evidence/store.py — blob 2de62290514cd52d0ae0c46b4e3a1fd38ba13cb6.
+- agents/terminal/evidence/sqlite_store.py — blob 6155551450de58940ef4b484b4c1fbe9941d2e78.
+- agents/terminal/retrieval/indexing_coordinator.py — inspected on the same branch.
+- This design report — prior blob 55a290693c966b7a4b64e2474a82a916418fa5dc.
+
+## B. B6.2 and B6.3 follow-up verification
+
+The current dependency direction is now correct:
+
+- evidence/store.py owns MAX_EVIDENCE_PAGE_SIZE, the shared Evidence page/status/checkpoint dataclasses, and the EvidenceStore protocol.
+- evidence/sqlite_store.py imports those contracts from evidence.store.
+- evidence.store no longer imports the SQLite implementation.
+
+The previously recorded store.py / sqlite_store.py circular-import issue is therefore resolved in the inspected branch source. This is source inspection only; import behavior remains part of the deferred test phase.
+
+The B6.3 in-memory list_thread_high_water_marks() now returns the sorted snapshots from inside the method. The earlier misplaced, unreachable return is corrected in the pushed branch.
+
+## C. B6.4 — Durable checkpoint review
+
+The SQLite store contains the evidence_backfill_checkpoints table and the corresponding read, initialize, and save operations.
+
+Verified source properties:
+
+1. Checkpoints are keyed by thread_id.
+2. Initialization uses a transaction with BEGIN IMMEDIATE and INSERT ... ON CONFLICT DO NOTHING, so an existing checkpoint is retained rather than reset.
+3. An existing checkpoint retains its original high_water_sequence.
+4. Saving rejects a changed high-water boundary and a cursor that moves backwards.
+5. A completed checkpoint cannot transition back to an unfinished state.
+6. A checkpoint cannot be marked completed while its cursor is below its high-water sequence.
+7. The in-memory store also has process-local checkpoint operations, but it is not a durable substitute for the SQLite implementation.
+
+**Assessment:** B6.4's durable checkpoint contract is present and the invariants required by the runner are enforced in the SQLite source. It remains untested.
+
+## D. B6.5 — Resumable backfill runner review
+
+The new EvidenceBackfillRunner is present in retrieval/backfill_runner.py. It processes threads sequentially and pages each thread using the captured high-water boundary.
+
+The review checked the following behaviors against the current store and coordinator implementations:
+
+1. **Failed checkpoint resume.** A failed checkpoint is reloaded on the next run. The runner moves it back to in_progress without changing its original high-water boundary or cursor, then resumes from the saved cursor.
+2. **Conservative cursor advancement.** The cursor is saved only after page processing returns successfully, all submitted Evidence IDs have exactly one corresponding coordinator outcome, both projections have terminal indexed or skipped outcomes, and status persistence reports no errors.
+3. **Partial status persistence.** The coordinator records per-Evidence status-persistence errors. The runner treats any such error as a page failure and does not advance the cursor. Status rows that did persist can be reused on retry; items without terminal persisted status are submitted again.
+4. **Restart after a completed page.** The next page is requested strictly after the durable cursor. If a process stops after status writes but before cursor persistence, the same page is retried; the indexing coordinator and indexers use upsert-style projection operations, making this retry strategy compatible with idempotent indexing.
+5. **Completed checkpoint.** A completed checkpoint is returned as completed without reprocessing. Its original high-water boundary is retained; Evidence added after that snapshot is outside this backfill run.
+6. **Empty page handling.** An empty page is accepted only when the cursor equals the checkpoint high-water sequence. An empty page below the high-water boundary is treated as an inconsistency and the thread is marked failed.
+7. **Thread isolation.** Exceptions are caught per thread, and the outer loop continues to process subsequent high-water marks.
+8. **Authoritative store and status consistency.** Construction requires the coordinator's status_store to be the exact same object as the runner's evidence_store, and requires that store to implement update_indexing_status(). This correctly excludes the current InMemoryEvidenceStore, which does not persist indexing status, from this durable runner.
+9. **Bounded work.** The configured page size is validated against MAX_EVIDENCE_PAGE_SIZE; the store query uses the page limit and fixed high-water boundary.
+
+**Assessment:** No blocking source-level correctness defect was identified in B6.5. The implementation follows the intended conservative-resume contract. This is not test validation.
+
+### Non-blocking hardening note
+
+_validate_page() rejects a page larger than the global MAX_EVIDENCE_PAGE_SIZE, but does not reject a page larger than this runner instance's configured self.page_size. The SQLite store honors the requested limit, so this does not affect the current SQLite path. Comparing the returned page length against self.page_size would make the runner's defensive contract stricter for alternate or faulty EvidenceStore implementations. This is a small hardening improvement, not a blocker for the reviewed SQLite implementation.
+
+## E. Snapshot and operational boundary
+
+The runner captures the thread high-water list once at the beginning of run(). Each thread's checkpoint preserves its first captured high-water boundary across retries. Therefore:
+
+- Evidence at or below the captured per-thread boundary belongs to this backfill.
+- Evidence added after that boundary is intentionally excluded from that checkpoint's run.
+- A completed checkpoint will not automatically reopen to include later Evidence.
+
+This is appropriate for a bounded historical backfill. It also means ongoing/new Evidence must be covered by the later B7 runtime indexing integration or by a deliberately defined subsequent backfill generation. B7 remains deferred until B4–B6 are validated.
+
+## F. Updated R1.6-B implementation status
+
+| Work item | Current branch source status | Remaining gate |
+|---|---|---|
+| B4 — Indexing coordinator | Implemented | Deferred focused tests |
+| B5 — Durable indexing status | Implemented in SQLite | Deferred persistence and failure-path tests |
+| B6.1 — Monotonic sequence migration/allocation | Implemented | Deferred migration, idempotence, concurrency, and upsert tests |
+| B6.2 — Bounded keyset page API | Implemented; import-cycle dependency direction corrected | Deferred import, query, JSON1, page-boundary, filter, and status-join tests |
+| B6.3 — Thread enumeration/high-water capture | Implemented in SQLite and in-memory stores; return-placement correction present | Deferred snapshot and concurrent-insert tests |
+| B6.4 — Durable per-thread checkpoints | Implemented in SQLite and in-memory stores | Deferred initialization, resume, monotonicity, and terminal-state tests |
+| B6.5 — Resumable backfill runner | Implemented and source-reviewed | Deferred runner recovery, partial-status, page-boundary, and thread-isolation tests |
+| B7 — Runtime indexing integration | Deliberately deferred | Only after B4–B6 implementation and validation |
+
+## G. Next work order
+
+1. Apply the small B6.5 defensive page-size check noted above, if desired.
+2. Finish any remaining R1.6-B code patches. Do not begin B7 runtime wiring yet.
+3. Once the code-patch phase is declared complete, run the deferred B4–B6 focused tests. Include at least:
+   - module import checks, including the former circular-import path;
+   - sequence migration, monotonic allocation, idempotent upsert, and concurrent allocation;
+   - page ordering, exclusive cursor, inclusive high-water boundary, filters, maximum/configured page limits, and missing-status LEFT JOIN behavior;
+   - high-water snapshot behavior when Evidence is inserted during a backfill;
+   - checkpoint initialization, immutable high-water, monotonic cursor, failed-to-in-progress resume, and completed-state protection;
+   - runner restart after a page's status writes but before cursor persistence;
+   - partial status-persistence failure and retry of only non-terminal Evidence;
+   - dense/lexical failure and idempotent retry;
+   - empty page below versus at the high-water boundary;
+   - one failed thread not preventing later threads from processing;
+   - completed-checkpoint restart behavior and Evidence arriving after the captured snapshot.
+4. Fix any failures and rerun the focused B4–B6 suite until the complete set passes.
+5. Only then proceed to B7 shared capability-flow integration, preserving the invariant that indexing failures never invalidate persisted Evidence or turn a successful capability execution into a failure.
+6. Keep R1.7 retrieval evaluation and R1.8 retrieval orchestration as later, separate work; R1.6-B is the agent-facing indexing/backfill substrate, not retrieval evaluation.
+
+**Current conclusion:** B4, B5, and B6.1–B6.5 now have source implementations in the inspected branch. B6.2's earlier import-cycle defect and B6.3's misplaced-return defect are corrected in the pushed source. B6.5 passes source review with no blocking issue identified; the configured-page-size defensive check is a non-blocking hardening opportunity. The entire B4–B6 implementation remains unvalidated because tests are still deferred. B7 remains deliberately deferred. No tests were run and no runtime wiring was changed.

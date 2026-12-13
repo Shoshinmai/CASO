@@ -11,7 +11,9 @@ from platformdirs import user_data_dir
 from agents.terminal.evidence.models import EvidenceRecord
 
 from agents.terminal.evidence.store import (
+    BACKFILL_CHECKPOINT_STATES,
     MAX_EVIDENCE_PAGE_SIZE,
+    EvidenceBackfillCheckpoint,
     EvidenceIndexingStatus,
     EvidencePageItem,
     EvidenceThreadHighWaterMark,
@@ -391,6 +393,46 @@ class SQLiteEvidenceStore:
         return await asyncio.to_thread(
             self._list_thread_high_water_marks_sync,
         )
+        
+    async def get_backfill_checkpoint(
+        self,
+        thread_id: str,
+    ) -> EvidenceBackfillCheckpoint | None:
+        self._validate_thread_id(thread_id)
+
+        return await asyncio.to_thread(
+            self._get_backfill_checkpoint_sync,
+            thread_id,
+        )
+
+    async def get_or_create_backfill_checkpoint(
+        self,
+        thread_id: str,
+        *,
+        high_water_sequence: int,
+    ) -> EvidenceBackfillCheckpoint:
+        self._validate_thread_id(thread_id)
+        self._validate_checkpoint_sequence(
+            high_water_sequence,
+            field_name="high_water_sequence",
+        )
+
+        return await asyncio.to_thread(
+            self._get_or_create_backfill_checkpoint_sync,
+            thread_id,
+            high_water_sequence,
+        )
+
+    async def save_backfill_checkpoint(
+        self,
+        checkpoint: EvidenceBackfillCheckpoint,
+    ) -> EvidenceBackfillCheckpoint:
+        self._validate_checkpoint(checkpoint)
+
+        return await asyncio.to_thread(
+            self._save_backfill_checkpoint_sync,
+            checkpoint,
+        )
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -445,6 +487,35 @@ class SQLiteEvidenceStore:
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
                     PRIMARY KEY (thread_id, evidence_id)
+                )
+            """)
+            
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS evidence_backfill_checkpoints (
+                    thread_id TEXT PRIMARY KEY,
+
+                    high_water_sequence INTEGER NOT NULL
+                        CHECK (high_water_sequence >= 0),
+
+                    last_processed_sequence INTEGER NOT NULL DEFAULT 0
+                        CHECK (last_processed_sequence >= 0),
+
+                    status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (
+                            status IN (
+                                'pending',
+                                'in_progress',
+                                'failed',
+                                'completed'
+                            )
+                        ),
+
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+                    CHECK (
+                        last_processed_sequence <= high_water_sequence
+                    )
                 )
             """)
             self._ensure_store_sequence_schema(connection)
@@ -767,6 +838,177 @@ class SQLiteEvidenceStore:
             )
             for row in rows
         ]
+        
+    def _get_backfill_checkpoint_sync(
+        self,
+        thread_id: str,
+    ) -> EvidenceBackfillCheckpoint | None:
+        connection = self._connect()
+
+        try:
+            row = connection.execute(
+                """
+                SELECT
+                    thread_id,
+                    high_water_sequence,
+                    last_processed_sequence,
+                    status,
+                    created_at,
+                    updated_at
+                FROM evidence_backfill_checkpoints
+                WHERE thread_id = ?
+                """,
+                (thread_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+
+        if row is None:
+            return None
+
+        return EvidenceBackfillCheckpoint(*row)
+
+    def _get_or_create_backfill_checkpoint_sync(
+        self,
+        thread_id: str,
+        high_water_sequence: int,
+    ) -> EvidenceBackfillCheckpoint:
+        connection = self._connect()
+
+        try:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+
+                connection.execute(
+                    """
+                    INSERT INTO evidence_backfill_checkpoints (
+                        thread_id,
+                        high_water_sequence,
+                        last_processed_sequence,
+                        status
+                    )
+                    VALUES (?, ?, 0, 'pending')
+                    ON CONFLICT (thread_id)
+                    DO NOTHING
+                    """,
+                    (thread_id, high_water_sequence),
+                )
+
+                row = connection.execute(
+                    """
+                    SELECT
+                        thread_id,
+                        high_water_sequence,
+                        last_processed_sequence,
+                        status,
+                        created_at,
+                        updated_at
+                    FROM evidence_backfill_checkpoints
+                    WHERE thread_id = ?
+                    """,
+                    (thread_id,),
+                ).fetchone()
+
+                if row is None:
+                    raise RuntimeError(
+                        "Failed to initialize the backfill checkpoint."
+                    )
+
+        finally:
+            connection.close()
+
+        # An existing checkpoint retains its original high-water boundary.
+        return EvidenceBackfillCheckpoint(*row)
+
+    def _save_backfill_checkpoint_sync(
+        self,
+        checkpoint: EvidenceBackfillCheckpoint,
+    ) -> EvidenceBackfillCheckpoint:
+        connection = self._connect()
+
+        try:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+
+                existing = connection.execute(
+                    """
+                    SELECT
+                        high_water_sequence,
+                        last_processed_sequence,
+                        status
+                    FROM evidence_backfill_checkpoints
+                    WHERE thread_id = ?
+                    """,
+                    (checkpoint.thread_id,),
+                ).fetchone()
+
+                if existing is None:
+                    raise LookupError(
+                        "Cannot save a checkpoint that has not been initialized."
+                    )
+
+                existing_high_water = existing[0]
+                existing_cursor = existing[1]
+                existing_status = existing[2]
+
+                if checkpoint.high_water_sequence != existing_high_water:
+                    raise ValueError(
+                        "The checkpoint high-water sequence cannot be changed."
+                    )
+
+                if checkpoint.last_processed_sequence < existing_cursor:
+                    raise ValueError(
+                        "last_processed_sequence cannot move backwards."
+                    )
+
+                if (
+                    existing_status == "completed"
+                    and checkpoint.status != "completed"
+                ):
+                    raise ValueError(
+                        "A completed checkpoint cannot return to an unfinished state."
+                    )
+
+                connection.execute(
+                    """
+                    UPDATE evidence_backfill_checkpoints
+                    SET
+                        last_processed_sequence = ?,
+                        status = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE thread_id = ?
+                    """,
+                    (
+                        checkpoint.last_processed_sequence,
+                        checkpoint.status,
+                        checkpoint.thread_id,
+                    ),
+                )
+
+                row = connection.execute(
+                    """
+                    SELECT
+                        thread_id,
+                        high_water_sequence,
+                        last_processed_sequence,
+                        status,
+                        created_at,
+                        updated_at
+                    FROM evidence_backfill_checkpoints
+                    WHERE thread_id = ?
+                    """,
+                    (checkpoint.thread_id,),
+                ).fetchone()
+
+                if row is None:
+                    raise RuntimeError(
+                        "Failed to retrieve the updated backfill checkpoint."
+                    )
+
+        finally:
+            connection.close()
+
+        return EvidenceBackfillCheckpoint(*row)
 
     async def get_indexing_status(
         self,
@@ -1029,6 +1271,61 @@ class SQLiteEvidenceStore:
             raise TypeError(f"{field_name} must be a string or None.")
 
         return error[:MAX_INDEXING_ERROR_CHARS]
+    
+    @staticmethod
+    def _validate_checkpoint_sequence(
+        value: int,
+        *,
+        field_name: str,
+    ) -> None:
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or value < 0
+        ):
+            raise ValueError(
+                f"{field_name} must be a non-negative integer."
+            )
+
+    @classmethod
+    def _validate_checkpoint(
+        cls,
+        checkpoint: EvidenceBackfillCheckpoint,
+    ) -> None:
+        if not isinstance(checkpoint, EvidenceBackfillCheckpoint):
+            raise TypeError(
+                "checkpoint must be an EvidenceBackfillCheckpoint."
+            )
+
+        cls._validate_thread_id(checkpoint.thread_id)
+
+        cls._validate_checkpoint_sequence(
+            checkpoint.high_water_sequence,
+            field_name="high_water_sequence",
+        )
+
+        cls._validate_checkpoint_sequence(
+            checkpoint.last_processed_sequence,
+            field_name="last_processed_sequence",
+        )
+
+        if checkpoint.last_processed_sequence > checkpoint.high_water_sequence:
+            raise ValueError(
+                "last_processed_sequence cannot exceed high_water_sequence."
+            )
+
+        if checkpoint.status not in BACKFILL_CHECKPOINT_STATES:
+            raise ValueError(
+                f"Invalid backfill checkpoint status: {checkpoint.status!r}"
+            )
+
+        if (
+            checkpoint.status == "completed"
+            and checkpoint.last_processed_sequence < checkpoint.high_water_sequence
+        ):
+            raise ValueError(
+                "A checkpoint cannot be completed before reaching its high-water sequence."
+            )
 
     @staticmethod
     def _validate_thread_id(thread_id: str) -> None:

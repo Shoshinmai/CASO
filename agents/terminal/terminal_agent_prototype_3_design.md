@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; **R1.5-A through R1.5-D complete; focused and full retrieval tests user-reported passing**; **R1.6-B B4–B7 implemented, source-audited, and focused tests user-reported passing**; remaining R1.6 agent-facing retrieval work is still open.  
+> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; **R1.5-A through R1.5-D complete; focused and full retrieval tests user-reported passing**; **R1.6-B B4–B7 implementation recorded; B7 source audit and user-reported tests recorded, but milestone closure/acceptance is not confirmed**; remaining R1.6 agent-facing retrieval work is still open.  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -52,7 +52,7 @@ This summary is the current source of truth for phase status. Earlier implementa
 | Dense indexing / semantic retrieval in active runtime graph | **Connected through R1.6-B B7** | Newly persisted Evidence is sent to the shared indexing coordinator after capability execution; dense and lexical projections are attempted independently on a best-effort basis. This does not add automatic retrieval to reasoning. See Section 84.32. |
 | R1.4 lexical/BM25 retrieval | **R1.4-A through R1.4-F complete; R1.4-G waived** | Contracts, normalization/query encoding, persistent SQLite FTS5/BM25 index, LexicalIndexer, Evidence-resolving LexicalRetriever, and scope/filter verification are complete. The separate end-to-end pipeline/regression test phase was explicitly waived; this is not recorded as a passing test gate. See Sections 84.17 and 84.11–84.16 for the historical plan. |
 | R1.5 RRF + hybrid retrieval | **Complete — R1.5-A through R1.5-D** | RRF, concurrent hybrid orchestration, public package exports, and composed dense → lexical → hybrid → RRF regression tests are present on the target branch. The user reports the focused pipeline tests and full retrieval suite pass. See Sections 84.18–84.21. |
-| R1.6 agent-facing retrieval integration | **In progress — B4–B7 complete** | Conservative Evidence eligibility, indexing/backfill, and live post-persistence indexing are implemented. Remaining agent-facing retrieval service/capability work is not closed by B7. No blanket automatic retrieval before every reasoning step. See Sections 84.24 and 84.32. |
+| R1.6 agent-facing retrieval integration | **In progress — B4–B7 implementation recorded; B7 closure/acceptance not confirmed** | Conservative Evidence eligibility, indexing/backfill, and live post-persistence indexing are recorded as implemented. The user challenged the prior declaration that B7 was closed; implementation/test status must not be conflated with user acceptance or phase closure. Remaining agent-facing retrieval service/capability work is open. No blanket automatic retrieval before every reasoning step. See Sections 84.24, 84.32, and 84.33. |
 | R1.7 LangSmith evaluation and observability | **Planned after R1.6** | Evaluate retrieval and agent-level context usefulness with reproducible datasets, reviewed relevance judgments, traces, metrics, latency, and failure analysis. LangSmith is not a production retrieval dependency. |
 | R1.8 retrieval orchestration / trigger policy | **Planned after evaluation** | Decide when the agent should explicitly invoke retrieval based on information need and context sufficiency; do not retrieve automatically before every reasoning step. |
 | R2–R5 advanced retrieval | **Future, evidence-driven** | R2 reranking; R3 context quality, semantic deduplication and MMR; R4 multi-hop / relationship-aware retrieval and query reformulation; R5 retrieval self-improvement. |
@@ -60,7 +60,7 @@ This summary is the current source of truth for phase status. Earlier implementa
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** continue the remaining **R1.6 agent-facing retrieval service/capability work**. R1.6-B B4–B7 are implemented and the focused tests are user-reported passing; B7's shared capability-flow integration is recorded in Section 84.32. Do not interpret B7 as automatic retrieval before every reasoning step or as completion of all R1.6 work. R1.6-A design/contracts are recorded in Section 84.24. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: continue integrating through the existing capability/agentic-loop boundary, not by redesigning the runtime graph. R1.7 is the subsequent LangSmith-backed evaluation phase; R1.8 is the later retrieval-trigger/orchestration phase.
+**Immediate next step:** **R1 work is paused by user direction** while more serious concerns are raised and assessed. Do not proceed with additional R1.6 retrieval service/capability design or implementation until those concerns have been discussed. B4–B7 implementation details and reported test status remain documented, but the user's objection to declaring B7 closed means milestone acceptance/closure is not confirmed. Do not interpret B7 as automatic retrieval before every reasoning step or as completion of all R1.6 work. R1.6-A design/contracts are recorded in Section 84.24. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: no runtime-graph redesign is implied. R1.7 and R1.8 remain later phases, not current work.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -6679,3 +6679,116 @@ The coordinator/workspace integration tests cover:
 **B7 conclusion:** The shared capability-flow integration is implemented and the user reports its added tests pass. Newly persisted Evidence is handed to the existing coordinator after persistence, with workspace-specific status storage, independent dense/lexical projection handling, separate observation of status-persistence errors, and best-effort failure isolation. The original successful capability outcome and result remain authoritative. B7 is closed for its defined code and test contracts, subject to the validation qualifications above.
 
 **Next boundary:** Continue the remaining R1.6 agent-facing retrieval service/capability work as a separate work item. R1.7 evaluation and R1.8 retrieval-trigger/orchestration remain later, separate phases. Deferred improvement F1 remains deferred. The healthy runtime graph is unchanged.
+
+
+---
+
+# 84.33 Post-B7 Discussion — Closure Correction and Runtime Context Design
+
+**Status:** Conversation record — December 14, 2026. This section records the discussion after Section 84.32 marked B7 closed. It distinguishes implementation facts, user-approved design direction, assistant proposals, and unresolved questions. No code changes or tests were performed as part of this discussion.
+
+## A. Correction to the B7 closure statement
+
+After Section 84.32 described B7 as “closed for its defined code and test contracts,” the user objected to closing B7. The discussion established an important reporting distinction:
+
+- **Implementation status:** B7's shared capability-flow integration is recorded in Section 84.32 as implemented.
+- **Test status:** The user-reported passing tests remain user-reported validation; they were not independently executed during the source audit.
+- **Validation boundary:** No production-backend end-to-end run with live embedding and vector services is claimed.
+- **Milestone acceptance/closure:** The user's objection means the assistant's declaration of closure must not be treated as user-approved milestone acceptance. Implementation being present and tests being reported as passing do not, by themselves, establish that the user has accepted B7 as closed.
+
+Accordingly, this report retains the implementation and validation facts in Section 84.32 but does not treat B7's milestone closure as confirmed. This correction does not assert that the code was removed or that the implementation itself was rejected. R1.6 remains in progress.
+
+## B. Resuming the previously discussed Runtime Context Schema design
+
+The user asked to continue the Runtime Context Schema design and explicitly corrected an earlier source-path mistake: the current graph entry point is `agents/terminal/runtime_graph.py`, not `agents/terminal/graph.py`. The configured LangGraph export is:
+
+```text
+./agents/terminal/runtime_graph.py:runtime_graph
+```
+
+The discussion resumed the previously established conceptual separation:
+
+- **`TerminalState`:** evolving task and execution data carried through graph execution.
+- **LangGraph runtime context:** dependencies and resources required by graph nodes, supplied through LangGraph's runtime context mechanism.
+- **`AgenticLoopContext`:** an existing prompt/LLM-context model; it should not be conflated with or repurposed as the LangGraph runtime context merely because the names are similar.
+
+The proposed LangGraph shape was:
+
+```python
+builder = StateGraph(
+    TerminalState,
+    context_schema=TerminalRuntimeContext,
+)
+```
+
+Nodes requiring injected dependencies would access them through `Runtime[TerminalRuntimeContext]`. This was discussed as a design direction; no schema implementation was made in this conversation.
+
+## C. Workspace resolution and resource lifetime
+
+A key constraint carried into the discussion is that workspace resolution occurs during task initialization, after graph invocation has begun. Therefore, workspace-specific resources cannot be assumed to be available when the graph is initially invoked. The prior design direction was to resolve/bind workspace resources lazily after task initialization identifies the workspace.
+
+The discussion separated resource lifetimes conceptually:
+
+- **Application-scoped:** workspace-independent dependencies such as the embedding provider and deterministic SearchDocument builder; shared infrastructure may also live at this level, subject to its actual concurrency/lifecycle guarantees.
+- **Workspace-scoped:** durable resources associated with a workspace, including authoritative Evidence storage and workspace-specific index namespaces.
+- **Invocation-scoped:** mutable operational instances/handles used by one graph invocation, such as an EvidenceStore handle or indexing coordinator, unless their concurrency safety is explicitly established.
+
+This is a lifecycle classification discussed for design. It is not a claim that all corresponding implementation boundaries already exist.
+
+## D. User-approved resource-sharing principle
+
+The user explicitly agreed to the following principle:
+
+> Share durable workspace resources, but isolate mutable execution-scoped resource instances by invocation unless their concurrency safety is explicitly established.
+
+The intended interpretation is:
+
+- Concurrent invocations for the same workspace may access the same durable workspace evidence and index data.
+- Mutable operational instances are isolated per invocation by default.
+- Sharing an in-memory object is a separate decision from sharing the durable resource it accesses.
+- Any move toward shared mutable instances requires explicit evidence of concurrency safety.
+
+This is the design principle accepted in the conversation.
+
+## E. Workspace Resource Provider — proposal, not finalized
+
+The assistant then proposed a Workspace Resource Provider responsible for translating a resolved workspace identity into resources usable by a particular invocation. The proposed responsibilities were:
+
+1. Resolve workspace-associated resource locations/configuration.
+2. Obtain access to durable workspace resources.
+3. Construct invocation-scoped operational instances.
+4. Manage the lifecycle of resources it creates.
+
+A conceptual return bundle was proposed:
+
+```python
+@dataclass
+class WorkspaceExecutionResources:
+    workspace_id: str
+    evidence_store: EvidenceStore
+    indexing_coordinator: EvidenceIndexingCoordinator
+```
+
+An `acquire(workspace, invocation_id)` / `release(resources)` interface was also suggested. These are assistant proposals, not finalized contracts. In particular, the exact resource bundle, method signatures, sync/async behavior, and ownership semantics still require design review.
+
+The assistant recommended that the provider delegate object construction to separate factories rather than combine workspace resolution with subsystem construction. **The user did not decide this question.** The user explicitly chose to hold this point and defer further R1 design until more serious concerns could be discussed.
+
+## F. Current disposition and next discussion boundary
+
+The Runtime Context Schema/resource-provider design is **paused**, not finalized or implemented.
+
+The following are the current recorded positions:
+
+| Topic | Disposition |
+|---|---|
+| Correct graph entry point | `agents/terminal/runtime_graph.py`; `langgraph.json` exports `runtime_graph` from this module |
+| `TerminalState` vs LangGraph runtime context | Existing conceptual separation retained for continued design |
+| `AgenticLoopContext` | Keep distinct from LangGraph runtime context |
+| Lazy workspace-resource binding after workspace resolution | Existing design direction retained |
+| Share durable workspace resources; isolate mutable invocation resources by default | **User-approved principle** |
+| Workspace Resource Provider responsibilities | Assistant proposal; not finalized |
+| Resource bundle and acquire/release API | Assistant proposal; not finalized |
+| Provider delegates construction to factories | Open question; no user decision |
+| Further R1 work | **Paused** pending the user's more serious concerns |
+
+No R1.6 retrieval service/capability design, Runtime Context schema implementation, code edits, or tests were undertaken in this discussion. The next step is to hear and account for the user's additional concerns before resuming R1 design. Do not advance the deferred provider/factory question or infer acceptance of the assistant's proposed schema from this record.

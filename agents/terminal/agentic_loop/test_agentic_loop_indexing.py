@@ -9,6 +9,7 @@ from agents.terminal.agentic_loop.agentic_loop_models import (
     AgenticLoopAction,
     AgenticLoopDecision,
 )
+from agents.terminal.evidence.models import EvidenceProvenance, EvidenceRecord
 from agents.terminal.observer.agentic_loop_observation_models import (
     ToolExecutionOutcome,
 )
@@ -50,13 +51,21 @@ async def test_execute_selected_capability_indexes_only_after_evidence_persisten
 ):
     _patch_artifact_store(monkeypatch)
     events = []
-    evidence = SimpleNamespace(evidence_id="evidence-1")
+    evidence = EvidenceRecord(
+        evidence_id="evidence-1",
+        content="Persisted capability evidence.",
+        provenance=EvidenceProvenance(
+            tool_name="test_capability",
+            source_identifier="test-capability:1",
+        ),
+    )
 
     async def retain(**kwargs):
         events.append(("persist", kwargs["raw_result"]))
         return evidence
 
     async def index(**kwargs):
+        assert kwargs["evidence_records"][0] is evidence
         events.append(("index", kwargs["evidence_records"][0].evidence_id))
         return SimpleNamespace(outcomes=(), status_persistence_errors=())
 
@@ -158,4 +167,41 @@ async def test_evidence_persistence_failure_skips_indexing_and_preserves_returne
     assert step.tool_result.outcome == ToolExecutionOutcome.RETURNED
     assert step.tool_result.evidence_id is None
     assert "Evidence database unavailable" in step.tool_result.evidence_storage_error
+    assert step.raw_result == {"answer": "original payload"}
+
+
+@pytest.mark.asyncio
+async def test_missing_persisted_evidence_skips_indexing(
+    monkeypatch,
+    tmp_path,
+):
+    _patch_artifact_store(monkeypatch)
+    indexed = []
+
+    async def retain(**kwargs):
+        return None
+
+    async def index(**kwargs):
+        indexed.append(kwargs)
+
+    monkeypatch.setattr(operations, "retain_agentic_loop_evidence", retain)
+    monkeypatch.setattr(
+        "agents.terminal.agentic_loop.indexing.index_persisted_evidence",
+        index,
+        raising=False,
+    )
+
+    step = await operations.execute_selected_capability(
+        _decision(),
+        capabilities=[_Capability()],
+        sequence=4,
+        thread_id="thread-4",
+        goal="test",
+        workspace_root=str(tmp_path),
+    )
+
+    assert indexed == []
+    assert step.tool_result.outcome == ToolExecutionOutcome.RETURNED
+    assert step.tool_result.evidence_id is None
+    assert step.tool_result.evidence_storage_error is None
     assert step.raw_result == {"answer": "original payload"}

@@ -86,6 +86,7 @@ class _StatusStore:
 @pytest.mark.parametrize(
     ("dense_fails", "lexical_fails"),
     [
+        (False, False),
         (True, False),
         (False, True),
         (True, True),
@@ -115,6 +116,7 @@ async def test_dense_and_lexical_projection_failures_are_independent(
     assert len(dense.calls) == 1
     assert len(lexical.calls) == 1
     assert len(status_store.calls) == 1
+    assert status_store.calls[0][0:2] == ("thread-1", "evidence-1")
     outcome = report.outcomes[0]
     assert outcome.dense.state == (
         ProjectionState.FAILED if dense_fails else ProjectionState.INDEXED

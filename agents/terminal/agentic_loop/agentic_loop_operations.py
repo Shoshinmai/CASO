@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
@@ -51,6 +53,8 @@ from llm.llmclient import call_nvidia
 DEFAULT_AGENTIC_LOOP_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
 # DEFAULT_AGENTIC_LOOP_MODEL = "nvidia/nemotron-3-super-120b-a12b"
 DEFAULT_AGENTIC_LOOP_CRITIC_MODEL = DEFAULT_AGENTIC_LOOP_MODEL
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -579,6 +583,28 @@ async def execute_selected_capability(
                         "evidence_id": evidence.evidence_id,
                     }
                 )
+
+                # Index only the EvidenceRecord returned after successful
+                # persistence. Projection/status failures are independent
+                # from both Evidence persistence and capability execution.
+                try:
+                    from agents.terminal.agentic_loop.indexing import (
+                        index_persisted_evidence,
+                    )
+
+                    await index_persisted_evidence(
+                        evidence_records=[evidence],
+                        thread_id=thread_id or "",
+                        workspace_root=workspace_root,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Best-effort Evidence indexing failed for "
+                        "capability %s (thread_id=%s, evidence_id=%s).",
+                        capability_name,
+                        thread_id,
+                        evidence.evidence_id,
+                    )
 
         except Exception as evidence_exc:
             # Evidence persistence failure must not rewrite the outcome

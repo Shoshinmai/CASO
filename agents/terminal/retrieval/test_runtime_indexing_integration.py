@@ -152,7 +152,8 @@ async def test_status_persistence_failure_is_reported_separately(tmp_path):
     assert report.outcomes[0].lexical.state == ProjectionState.INDEXED
 
 
-def test_workspace_coordinators_bind_distinct_evidence_status_stores(
+@pytest.mark.asyncio
+async def test_workspace_coordinators_bind_distinct_evidence_status_stores(
     monkeypatch,
     tmp_path,
 ):

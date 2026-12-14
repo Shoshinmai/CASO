@@ -185,7 +185,21 @@ def test_workspace_coordinators_bind_distinct_evidence_status_stores(
     assert coordinator_a.status_store is status_store_a
     assert coordinator_b.status_store is status_store_b
     assert coordinator_a.status_store is not coordinator_b.status_store
-    assert resolved_stores == [
-        (tmp_path / "workspace-a").resolve(),
-        (tmp_path / "workspace-b").resolve(),
-    ]
+
+    async def exercise(coordinator, workspace):
+        return await coordinator.index_evidence(
+            evidence_records=[_evidence()],
+            thread_id="thread-workspace",
+            workspace_root=workspace,
+        )
+
+    workspace_a = (tmp_path / "workspace-a").resolve()
+    workspace_b = (tmp_path / "workspace-b").resolve()
+    await exercise(coordinator_a, workspace_a)
+    await exercise(coordinator_b, workspace_b)
+
+    assert dense.calls[0]["workspace_root"] == workspace_a
+    assert lexical.calls[0]["workspace_root"] == workspace_a
+    assert dense.calls[1]["workspace_root"] == workspace_b
+    assert lexical.calls[1]["workspace_root"] == workspace_b
+    assert resolved_stores == [workspace_a, workspace_b]

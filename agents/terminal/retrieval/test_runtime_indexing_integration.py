@@ -206,3 +206,43 @@ async def test_workspace_coordinators_bind_distinct_evidence_status_stores(
     assert dense.calls[1]["workspace_root"] == workspace_b
     assert lexical.calls[1]["workspace_root"] == workspace_b
     assert resolved_stores == [workspace_a, workspace_b]
+
+
+class _EmptyBuilder:
+    def build(self, *, thread_id, evidence):
+        return []
+
+
+@pytest.mark.asyncio
+async def test_empty_searchable_projection_is_skipped_without_indexer_calls(
+    tmp_path,
+):
+    dense = _Indexer()
+    lexical = _Indexer()
+    status_store = _StatusStore()
+    coordinator = EvidenceIndexingCoordinator(
+        document_builder=_EmptyBuilder(),
+        dense_indexer=dense,
+        lexical_indexer=lexical,
+        status_store=status_store,
+    )
+
+    report = await coordinator.index_evidence(
+        evidence_records=[_evidence("empty-evidence")],
+        thread_id="thread-empty",
+        workspace_root=tmp_path,
+    )
+
+    assert dense.calls == []
+    assert lexical.calls == []
+    assert len(status_store.calls) == 1
+    assert status_store.calls[0] == (
+        "thread-empty",
+        "empty-evidence",
+        "skipped",
+        "skipped",
+    )
+    outcome = report.outcomes[0]
+    assert outcome.dense.state == ProjectionState.SKIPPED
+    assert outcome.lexical.state == ProjectionState.SKIPPED
+    assert report.successful is True

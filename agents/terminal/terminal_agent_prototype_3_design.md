@@ -1,6 +1,6 @@
 # CASO Terminal Agent — Prototype 3 Design Record
 
-> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; **R1.5-A RRF, R1.5-B hybrid orchestration, R1.5-C public exports, and R1.5-D composed-pipeline regression tests complete; focused and full retrieval tests user-reported passing**; R1.6 is next.  
+> **Status:** Living design record; R1.3-A through R1.3-H and R1.4-A through R1.4-F complete (R1.4-D/E/F test validation user-reported); R1.4-G end-to-end test gate explicitly waived; **R1.5-A through R1.5-D complete; focused and full retrieval tests user-reported passing**; **R1.6-B B4–B7 implemented, source-audited, and focused tests user-reported passing**; remaining R1.6 agent-facing retrieval work is still open.  
 > **Repository:** `Shoshinmai/CASO`  
 > **Branch:** `domain-expansion/knowledge-and-self-improvement-design`  
 > **Scope:** `agents/terminal`  
@@ -36,7 +36,7 @@ For example, if dense indexing succeeds and lexical indexing fails for Evidence 
 
 This document is the living design record for **Terminal Agent Prototype 3**.
 
-### Current project status — December 9, 2026
+### Current project status — December 14, 2026
 
 This summary is the current source of truth for phase status. Earlier implementation logs and status snapshots are retained as historical records of what was known at the time; where an older snapshot conflicts with this summary or the later completion records, the later record takes precedence.
 
@@ -49,10 +49,10 @@ This summary is the current source of truth for phase status. Earlier implementa
 | R1.2 semantic projection + embedding | **Complete** | Deterministic SearchDocument projection and Qwen3 embedding provider validated, including the real-provider smoke boundary recorded in Section 69. |
 | R1.3-A through R1.3-H dense retrieval | **Complete** | Persistent workspace-scoped LanceDB, DenseIndexer, DenseSemanticRetriever, filtering, consistency checks, and pipeline tests are recorded in Sections 80–84. |
 | Active runtime Evidence retention | **Connected** | Successful capability results are retained to SQLite through the shared agentic-loop execution operation. |
-| Dense indexing / semantic retrieval in active runtime graph | **Not integrated** | Runtime does not automatically call DenseIndexer or DenseSemanticRetriever. This is distinct from Evidence retention. |
+| Dense indexing / semantic retrieval in active runtime graph | **Connected through R1.6-B B7** | Newly persisted Evidence is sent to the shared indexing coordinator after capability execution; dense and lexical projections are attempted independently on a best-effort basis. This does not add automatic retrieval to reasoning. See Section 84.32. |
 | R1.4 lexical/BM25 retrieval | **R1.4-A through R1.4-F complete; R1.4-G waived** | Contracts, normalization/query encoding, persistent SQLite FTS5/BM25 index, LexicalIndexer, Evidence-resolving LexicalRetriever, and scope/filter verification are complete. The separate end-to-end pipeline/regression test phase was explicitly waived; this is not recorded as a passing test gate. See Sections 84.17 and 84.11–84.16 for the historical plan. |
 | R1.5 RRF + hybrid retrieval | **Complete — R1.5-A through R1.5-D** | RRF, concurrent hybrid orchestration, public package exports, and composed dense → lexical → hybrid → RRF regression tests are present on the target branch. The user reports the focused pipeline tests and full retrieval suite pass. See Sections 84.18–84.21. |
-| R1.6 agent-facing retrieval integration | **Next** | Complete conservative Evidence eligibility, indexing/backfill, hybrid retrieval service wiring, and an explicit agent-facing retrieval capability. No blanket automatic retrieval before every reasoning step. |
+| R1.6 agent-facing retrieval integration | **In progress — B4–B7 complete** | Conservative Evidence eligibility, indexing/backfill, and live post-persistence indexing are implemented. Remaining agent-facing retrieval service/capability work is not closed by B7. No blanket automatic retrieval before every reasoning step. See Sections 84.24 and 84.32. |
 | R1.7 LangSmith evaluation and observability | **Planned after R1.6** | Evaluate retrieval and agent-level context usefulness with reproducible datasets, reviewed relevance judgments, traces, metrics, latency, and failure analysis. LangSmith is not a production retrieval dependency. |
 | R1.8 retrieval orchestration / trigger policy | **Planned after evaluation** | Decide when the agent should explicitly invoke retrieval based on information need and context sufficiency; do not retrieve automatically before every reasoning step. |
 | R2–R5 advanced retrieval | **Future, evidence-driven** | R2 reranking; R3 context quality, semantic deduplication and MMR; R4 multi-hop / relationship-aware retrieval and query reformulation; R5 retrieval self-improvement. |
@@ -60,7 +60,7 @@ This summary is the current source of truth for phase status. Earlier implementa
 | Investigation State / Decision Continuity | **Accepted architecture; implementation not started** | Separate task/thread-scoped operational state, not part of EvidenceStore or LanceDB. See Section 76. |
 | Output/presentation layer | **Deferred** | Raw/stale internal state representation must be handled at the output boundary, not by destabilizing the healthy runtime. |
 
-**Immediate next step:** begin **R1.6-B B7 shared capability-flow integration** now that B4–B6 have been implemented, audited, and the focused test suite is user-reported passing. Invoke indexing after successful Evidence persistence at the shared `execute_selected_capability()` boundary; keep it best-effort and preserve the original capability outcome. R1.6-A design/contracts are recorded in Section 84.24. R1.5-A through R1.5-D are complete; the user reports the focused composed-pipeline tests and full retrieval suite pass. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: integrate through the existing capability/agentic-loop boundary, not by redesigning the runtime graph. R1.7 is the subsequent LangSmith-backed evaluation phase; R1.8 is the later retrieval-trigger/orchestration phase.
+**Immediate next step:** continue the remaining **R1.6 agent-facing retrieval service/capability work**. R1.6-B B4–B7 are implemented and the focused tests are user-reported passing; B7's shared capability-flow integration is recorded in Section 84.32. Do not interpret B7 as automatic retrieval before every reasoning step or as completion of all R1.6 work. R1.6-A design/contracts are recorded in Section 84.24. R1.4-G remains explicitly waived, not passed, and its missing end-to-end lexical validation remains a known risk. Preserve the healthy runtime architecture: continue integrating through the existing capability/agentic-loop boundary, not by redesigning the runtime graph. R1.7 is the subsequent LangSmith-backed evaluation phase; R1.8 is the later retrieval-trigger/orchestration phase.
 
 **Important distinction:** R1.3 completion means the dense retrieval subsystem and its storage boundaries are implemented and tested. It does not mean the agent automatically indexes or retrieves evidence during a whole-agent run.
 
@@ -6579,3 +6579,103 @@ These are recorded for clarity; none invalidates the current B4–B6 test result
 
 R1.7 retrieval evaluation and R1.8 retrieval orchestration remain separate later phases. This audit does not implement B7, change runtime architecture, or claim production-backend end-to-end validation.
 
+
+
+---
+
+# 84.32 R1.6-B B7 Shared Capability-Flow Indexing Integration — Implementation Audit
+
+**Status:** Implementation and source audit of branch `domain-expansion/knowledge-and-self-improvement-design` — December 14, 2026. B7 is implemented at the shared capability-execution boundary. The user reports that the added B7 tests pass. The current source and test files were inspected for this report update; tests were not independently executed here. This section supersedes the B7 “not implemented / next phase” status in Section 84.31. It does not claim a production-backend end-to-end run against live embedding and vector services.
+
+## A. B7 objective and accepted integration boundary
+
+B7 connects the existing `EvidenceIndexingCoordinator` to normal capability execution so newly persisted Evidence is indexed during live agent operation.
+
+The integration is placed in `execute_selected_capability()` in `agents/terminal/agentic_loop/agentic_loop_operations.py`, immediately after `retain_agentic_loop_evidence()` returns a persisted `EvidenceRecord`. This is the shared capability-execution operation used by the relevant execution paths; B7 does not add a second graph-specific indexing path or restructure the runtime graph.
+
+The ordering is intentional:
+
+1. The capability returns successfully.
+2. The original result is retained as Evidence.
+3. The returned persisted EvidenceRecord is associated with the ToolResultRecord.
+4. The indexing coordinator is invoked for that persisted record.
+5. Indexing/reporting failures are isolated from the capability outcome.
+
+If Evidence persistence raises or returns no record, indexing is not invoked. The capability's successful return remains a successful capability return even when Evidence persistence or indexing cannot complete.
+
+## B. Workspace-aware indexing composition
+
+New module: `agents/terminal/agentic_loop/indexing.py`.
+
+The module provides:
+
+- `create_workspace_indexing_coordinator(workspace_root)`, which resolves the workspace and binds the coordinator's status store to that workspace's authoritative EvidenceStore;
+- `index_persisted_evidence(...)`, which passes already-persisted EvidenceRecords and explicit thread/workspace scope to `EvidenceIndexingCoordinator`;
+- process-cached, workspace-independent composition for the deterministic document builder, Qwen3 embedding provider, dense indexer, and lexical indexer.
+
+Workspace-specific Evidence/status persistence is not shared across coordinators: each workspace coordinator obtains its own workspace EvidenceStore. The dense and lexical indexers are invoked through the coordinator, preserving the centralized projection policy, including empty projections being classified as `SKIPPED`.
+
+The integration inspects both failed projection outcomes and `status_persistence_errors`. This is important because `EvidenceIndexingReport.successful` does not include status-persistence errors in its success calculation. Incomplete indexing is logged; the report does not replace the capability result.
+
+## C. Failure isolation and preserved contracts
+
+The inspected implementation preserves the B7 invariants:
+
+- **Evidence remains authoritative.** Indexing receives the EvidenceRecord returned after persistence; it does not index an unpersisted capability payload.
+- **Projection attempts are independent.** Dense and lexical indexing remain coordinated by `EvidenceIndexingCoordinator`; one projection failure does not prevent the other from being attempted.
+- **Indexing is best-effort.** An exception raised while composing or invoking the indexing path is caught at the capability boundary and logged.
+- **Status persistence is separately observed.** The helper logs status-persistence errors even when projection outcomes themselves are successful.
+- **Capability outcome is preserved.** The returned `ToolExecutionOutcome` remains `RETURNED`; the original `raw_result` remains the capability result; the ToolResultRecord retains the persisted Evidence ID when one exists.
+- **Evidence persistence failure is distinct.** A persistence exception is recorded as an Evidence-storage error, but does not rewrite a capability that actually returned successfully.
+- **No indexing without persisted Evidence.** A missing EvidenceRecord skips the indexing call.
+- **No runtime-graph redesign or automatic retrieval policy was introduced.** B7 adds indexing after Evidence persistence; it does not invoke retrieval before reasoning steps.
+
+## D. Files reviewed
+
+- `agents/terminal/agentic_loop/indexing.py` — workspace-aware coordinator composition and best-effort indexing helper.
+- `agents/terminal/agentic_loop/agentic_loop_operations.py` — shared post-persistence integration in `execute_selected_capability()`.
+- `agents/terminal/retrieval/indexing_coordinator.py` — existing coordinator contract used by the integration.
+- `agents/terminal/agentic_loop/test_agentic_loop_indexing.py` — capability-boundary integration tests.
+- `agents/terminal/retrieval/test_runtime_indexing_integration.py` — projection independence, status failure, workspace binding, and skipped-projection tests.
+
+## E. B7 test coverage and reported result
+
+The added capability-boundary tests cover:
+
+1. Evidence persistence occurs before indexing, and the exact persisted EvidenceRecord is passed to the indexing helper.
+2. An indexing exception does not change the successful capability outcome, Evidence ID, or original raw result.
+3. Evidence persistence failure skips indexing and preserves the successful capability result while recording the Evidence-storage error.
+4. A missing persisted EvidenceRecord skips indexing without fabricating an Evidence-storage error.
+
+The coordinator/workspace integration tests cover:
+
+1. Dense and lexical projections both succeeding.
+2. Dense failing while lexical succeeds.
+3. Lexical failing while dense succeeds.
+4. Both projections failing.
+5. Status-persistence failure being reported separately from projection success.
+6. Distinct workspace coordinators binding distinct authoritative Evidence/status stores and routing both indexers to the correct workspace.
+7. An empty searchable projection being marked `SKIPPED`, with neither indexer invoked and skipped status persisted.
+
+**Test status:** The user reports that the added B7 tests pass. This report records that as user-reported validation; tests were not independently run during this source audit. The available tests establish the tested integration and failure-isolation contracts, but do not establish a production end-to-end run using live Ollama embedding and configured vector services.
+
+## F. Non-blocking validation notes
+
+1. **Shared component lifecycle and concurrency:** `_shared_indexing_components()` is process-cached and its source docstring describes the embedding client/indexers as safe to reuse concurrently. The reviewed B7 tests verify workspace isolation and routing, not concurrent load or explicit asynchronous client shutdown. Treat those lifecycle/concurrency properties as not independently stress-tested by B7's reported tests; do not infer a production guarantee from the cache or docstring alone.
+2. **Projection retry policy:** B7 invokes the coordinator for each newly persisted EvidenceRecord. It does not change B6's conservative backfill checkpoint/retry policy. Deferred improvement F1 remains deferred.
+3. **Production backend boundary:** No production-workspace end-to-end execution with live embedding/vector services is claimed here.
+4. **R1.4-G qualification:** B7 does not retroactively waive or satisfy the separately recorded R1.4-G lexical end-to-end test gate; that historical gate remains explicitly waived.
+
+## G. Updated R1.6-B status
+
+| Work item | Current status | Conclusion |
+|---|---|---|
+| B4 — Indexing coordinator | Implemented; focused tests user-reported passing | Complete for the covered contracts |
+| B5 — Durable indexing status | Implemented in SQLite; focused tests user-reported passing | Complete for the covered contracts |
+| B6.1–B6.3 — Sequence, bounded pagination, and high-water capture | Implemented; focused tests user-reported passing | Complete for the covered contracts |
+| B6.4–B6.5 — Durable checkpoints and resumable backfill | Implemented; focused tests user-reported passing | Complete for the covered contracts |
+| B7 — Shared capability-flow indexing integration | Implemented; added tests user-reported passing | Complete for the covered integration contracts; production-backend E2E not claimed |
+
+**B7 conclusion:** The shared capability-flow integration is implemented and the user reports its added tests pass. Newly persisted Evidence is handed to the existing coordinator after persistence, with workspace-specific status storage, independent dense/lexical projection handling, separate observation of status-persistence errors, and best-effort failure isolation. The original successful capability outcome and result remain authoritative. B7 is closed for its defined code and test contracts, subject to the validation qualifications above.
+
+**Next boundary:** Continue the remaining R1.6 agent-facing retrieval service/capability work as a separate work item. R1.7 evaluation and R1.8 retrieval-trigger/orchestration remain later, separate phases. Deferred improvement F1 remains deferred. The healthy runtime graph is unchanged.

@@ -942,3 +942,137 @@ That is the central architectural change recommended by this report.
 **Implementation status:** Not started.  
 **Design status:** Proposed; contracts and ownership require agreement.  
 **Prototype 3 R1.3-C:** Unchanged; existing validation gate remains in progress.
+
+---
+
+## 17. Architectural Clarification: Dedicated Memory for the Agentic Loop
+
+### 17.1 Context for this amendment
+
+A subsequent architecture discussion clarified the relationship between Investigation State and the existing `ActiveTaskMemory`.
+
+The earlier proposal left open whether Investigation State should become authoritative short-term task memory while `ActiveTaskMemory` served as its bounded working projection. That proposal is superseded for the Agentic Loop architecture.
+
+`ActiveTaskMemory` belongs to and was designed around the TaskPlan workflow. Reusing it as the Agentic Loop's working memory would import assumptions from a different execution architecture and introduce an unnecessary parallel representation.
+
+### 17.2 Decision: Do not use ActiveTaskMemory in the Agentic Loop
+
+The Agentic Loop memory architecture must be designed independently.
+
+- The Agentic Loop must not depend on `ActiveTaskMemory`.
+- The Agentic Loop must not adapt, repurpose, or extend `ActiveTaskMemory` merely to share a memory abstraction with the TaskPlan workflow.
+- The existing `ActiveTaskMemory` remains associated with the TaskPlan workflow; this decision does not propose removing or changing it there.
+- The Agentic Loop will receive a dedicated memory model whose concepts, ownership, lifecycle, and context projection are derived from its own iterative investigation and decision-making requirements.
+
+This is an architectural decision for the Agentic Loop, not an implementation claim. No code has been changed by this report amendment.
+
+### 17.3 Refined responsibilities for the Agentic Loop memory architecture
+
+The discussion identified four logical responsibilities as an initial decomposition. These are conceptual responsibilities, not yet approved as four independent stores, classes, or services.
+
+1. **Investigation State** — maintains the structured progress of the investigation: questions or information needs, their status, established findings, uncertainty, and what remains unresolved or blocked.
+2. **Action History** — records the decisions and execution attempts that matter to continuity: what was attempted, why, with which arguments, what happened, and which observations or evidence resulted.
+3. **Knowledge / Evidence** — retains discovered information and its provenance. This responsibility must build on and remain correctly related to the existing Prototype 3 Evidence Store and Retrieval architecture; it must not create a duplicate evidence owner.
+4. **Working Context** — constructs a bounded, decision-specific projection from relevant investigation progress, action history, and retrieved knowledge/evidence. It is a derived context, not an independent source of truth.
+
+The precise data models, storage boundaries, and whether some responsibilities share underlying persistence remain unresolved.
+
+### 17.4 Conceptual flow
+
+```text
+                    Agentic Loop
+                         |
+                  Dedicated Memory
+                         |
+          +--------------+--------------+
+          |              |              |
+          v              v              v
+   Investigation    Action History   Knowledge /
+       State                         Evidence
+          |              |              |
+          +--------------+--------------+
+                         |
+                         v
+                  Working Context
+                         |
+                         v
+                  Agent Decision
+                         |
+                         v
+              Capability Execution
+                         |
+                         v
+                 Result Processing
+                         |
+                         v
+              Authoritative Updates
+```
+
+This diagram expresses logical responsibilities and information flow. It does not prescribe separate databases or imply that every result should be copied into every representation.
+
+### 17.5 Ownership and integrity principles
+
+The following principles should guide the detailed design:
+
+- Investigation State represents investigation progress; it should not become a semantic index.
+- Action History preserves structured attempt and decision continuity; it should link to observations, artifacts, and evidence rather than duplicating their full contents.
+- Evidence Store remains the authoritative owner of retained source-grounded EvidenceRecords.
+- Working Context is rebuilt or updated as a bounded projection; it must not independently override authoritative state.
+- Capability execution produces results. Updates to authoritative investigation/memory state must occur through explicit processing and reconciliation boundaries, not arbitrary executor mutation.
+- Deterministic runtime controls (such as attempt accounting, retry eligibility, and decision budgets) must remain enforceable without relying solely on prompt instructions.
+- LLM-assisted interpretation may propose question identification or progress updates, but the design must define validation and authority for those updates.
+
+### 17.6 Relationship to the other state and memory mechanisms
+
+This dedicated Agentic Loop memory architecture does not replace or collapse the following concerns:
+
+| Mechanism | Responsibility |
+|---|---|
+| Agentic Loop dedicated memory | Investigation progress, action continuity, and bounded decision context for the Agentic Loop |
+| Prototype 3 Evidence Store / Retrieval | Source-grounded evidence retention and retrieval |
+| LangGraph checkpointer | Graph execution-state checkpointing and restoration |
+| Mem0 (if adopted) | Potential reusable semantic knowledge across tasks; not authoritative investigation progress or execution accounting |
+| TaskPlan `ActiveTaskMemory` | Existing TaskPlan-oriented working memory; excluded from the Agentic Loop architecture |
+
+These mechanisms have different ownership and lifecycle semantics. The exact integration contracts remain to be designed.
+
+### 17.7 Revised design question and follow-up
+
+The earlier question of whether `ActiveTaskMemory` should be the bounded projection of Investigation State is closed for the Agentic Loop: it should not be used there.
+
+The next design activity should derive Agentic Loop memory requirements from first principles:
+
+> What must the Agentic Loop retain to make progressively better decisions toward a goal, avoid rediscovering information, learn from unsuccessful attempts, preserve uncertainty and provenance, and construct a bounded context for each subsequent decision?
+
+Before implementation, the design must settle:
+
+- the authoritative records and their relationships;
+- the lifecycle for creating, updating, and closing an investigation;
+- how attempts and results update investigation progress;
+- how existing EvidenceRecords are linked and retrieved;
+- how Working Context is selected, bounded, and explained;
+- what is persisted in graph state versus durable storage;
+- how state is restored after an invocation or process restart;
+- which controls are deterministic and which interpretations may be LLM-assisted.
+
+The four responsibilities above are a starting decomposition, not a final schema or a commitment to four separate storage systems.
+
+---
+
+## 18. Status and Scope of This Amendment
+
+This amendment records the subsequent architectural discussion and supersedes the earlier open suggestion that `ActiveTaskMemory` might serve as the Agentic Loop's working projection.
+
+**Current design position:**
+- Investigation State / Decision Continuity remains a proposed new responsibility for the Agentic Loop.
+- The Agentic Loop will have a dedicated memory architecture.
+- TaskPlan-oriented `ActiveTaskMemory` is excluded from that architecture.
+- Action History, Knowledge/Evidence, and Working Context are identified as additional logical responsibilities to design alongside Investigation State.
+- The existing Prototype 3 Evidence Store and Retrieval responsibilities remain; ownership must not be duplicated.
+- The four-part decomposition is conceptual and requires detailed contract design.
+- No implementation is started or implied by this amendment.
+
+**Unchanged constraints:**
+- The existing R1.3-C gate remains unchanged and in progress as previously recorded.
+- This amendment does not waive, reorder, or mark complete any Prototype 3 requirement.
+- This amendment does not authorize changes to the runtime, graph, memory models, or persistence implementation.

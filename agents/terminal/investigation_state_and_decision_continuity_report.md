@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Investigation complete; design amendment proposed; implementation not started
+**Status:** Investigation complete; Agentic Loop memory architecture clarified; implementation not started
 
 ---
 
@@ -36,7 +36,7 @@ The central diagnosis is:
 
 > The system records observations and execution events, but does not consistently maintain an explicit representation of what the investigation is trying to establish, what has already been established, what has been attempted, and how those attempts should constrain the next decision.
 
-This report proposes adding a distinct **Investigation State / Decision Continuity** responsibility to the Terminal Agent architecture.
+This report proposes adding a distinct **Investigation State / Decision Continuity** responsibility to the Agentic Loop architecture. A later discussion clarified that this must be part of a dedicated Agentic Loop memory architecture, not an adaptation of TaskPlan-oriented `ActiveTaskMemory`.
 
 This is an extension to Prototype 3, not a replacement for its Evidence and Retrieval architecture.
 
@@ -48,7 +48,7 @@ No implementation changes are proposed or performed by this report.
 
 The investigation followed five lifecycle boundaries:
 
-1. Trace how a capability result becomes an observation and why it does not enter the current EvidenceStore.
+1. Trace how a capability result becomes an observation and how the Agentic Loop and shared Runtime Processing Pipeline retain/process Evidence.
 2. Trace how observations and action history reach the next main-agent decision in standalone and graph execution paths.
 3. Trace how duplicate blocks and failures affect subsequent decisions.
 4. Trace how critic feedback is persisted, presented, and accounted for.
@@ -91,7 +91,7 @@ This distinction is important. The run reports identify symptoms and possible ca
 
 ---
 
-## 3. Capability Result to Observation: The Disconnected Evidence Lifecycle
+## 3. Capability Result to Observation: Evidence Processing and Retention Paths
 
 ### 3.1 Active agentic-loop execution path
 
@@ -1064,24 +1064,6 @@ The four responsibilities above are a starting decomposition, not a final schema
 
 ---
 
-## 18. Status and Scope of This Amendment
-
-This amendment records the subsequent architectural discussion and supersedes the earlier open suggestion that `ActiveTaskMemory` might serve as the Agentic Loop's working projection.
-
-**Current design position:**
-- Investigation State / Decision Continuity remains a proposed new responsibility for the Agentic Loop.
-- The Agentic Loop will have a dedicated memory architecture.
-- TaskPlan-oriented `ActiveTaskMemory` is excluded from that architecture.
-- Action History, Knowledge/Evidence, and Working Context are identified as additional logical responsibilities to design alongside Investigation State.
-- The existing Prototype 3 Evidence Store and Retrieval responsibilities remain; ownership must not be duplicated.
-- The four-part decomposition is conceptual and requires detailed contract design.
-- No implementation is started or implied by this amendment.
-
-**Unchanged constraints:**
-- The existing R1.3-C gate remains unchanged and in progress as previously recorded.
-- This amendment does not waive, reorder, or mark complete any Prototype 3 requirement.
-- This amendment does not authorize changes to the runtime, graph, memory models, or persistence implementation.
-
 ### 17.8 Current source status: Evidence retention and TaskPlan-memory coupling
 
 The current source was rechecked after the original investigation. This section records the current implementation separately from the target architecture decisions above.
@@ -1108,3 +1090,23 @@ This current-source observation must be distinguished from the target architectu
 - **Implementation implication:** a later source change will need to remove or replace these TaskPlan-oriented memory/context dependencies as part of the dedicated Agentic Loop memory design. This report amendment does not make that code change.
 
 The exact scope of decoupling remains to be established during implementation analysis. The presence of task_plan and execution_memory in the existing context does not, by itself, decide whether each field should be removed, transformed, or replaced.
+
+---
+
+## 18. Status and Scope of This Amendment
+
+This amendment records the subsequent architectural discussion and supersedes the earlier open suggestion that `ActiveTaskMemory` might serve as the Agentic Loop's working projection.
+
+**Current design position:**
+- Investigation State / Decision Continuity remains a proposed new responsibility for the Agentic Loop.
+- The Agentic Loop will have a dedicated memory architecture.
+- TaskPlan-oriented `ActiveTaskMemory` is excluded from that architecture.
+- Action History, Knowledge/Evidence, and Working Context are identified as additional logical responsibilities to design alongside Investigation State.
+- The existing Prototype 3 Evidence Store and Retrieval responsibilities remain; ownership must not be duplicated.
+- The four-part decomposition is conceptual and requires detailed contract design.
+- No implementation is started or implied by this amendment.
+
+**Unchanged constraints:**
+- The existing R1.3-C gate remains unchanged and in progress as previously recorded.
+- This amendment does not waive, reorder, or mark complete any Prototype 3 requirement.
+- This amendment does not authorize changes to the runtime, graph, memory models, or persistence implementation.

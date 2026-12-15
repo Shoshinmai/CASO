@@ -23,7 +23,7 @@ This problem appeared in two different agent runs:
 
 The code inspection confirms several implementation gaps:
 
-1. The active agentic-loop execution path is disconnected from Prototype 3's evidence-extraction pipeline.
+1. The active agentic-loop path retains returned capability results through a dedicated Evidence construction and persistence path. It still does not call the shared `process_tool_result()` / `extract_evidence()` pipeline.
 2. The standalone runner maintains recent action history locally but does not populate the state field consumed by the context builder.
 3. Existing observation and tool-result records do not constitute a complete structured attempt history.
 4. Duplicate-action prevention does not guarantee meaningful investigation progress.
@@ -164,7 +164,9 @@ RuntimeProcessingResult
 
 The processor is intentionally non-mutating. It does not itself write those records to EvidenceStore.
 
-### 3.3 Confirmed integration gap
+### 3.3 Historical integration finding (superseded by current source)
+
+**Status note:** The following analysis captures the source state at the time of the original investigation. It is not the current Evidence-retention status. See Section 17.8 for the current source-verified path.
 
 The active agentic-loop execution path does not call:
 
@@ -182,7 +184,9 @@ There are two separate missing connections:
 
 This is an integration gap between the runtime and the information system.
 
-### 3.4 Persistence qualification
+### 3.4 Historical persistence qualification (superseded for the active Agentic Loop Evidence path)
+
+**Status note:** The following text describes the earlier persistence implementation. The current Agentic Loop path uses a workspace-scoped SQLite EvidenceStore, as documented in Section 17.8.
 
 The current `InMemoryEvidenceStore` is process-local.
 
@@ -464,7 +468,7 @@ Not every problem identified in the run reports should be solved by adding Inves
 |---|---|---|
 | Repeated discovery and rediscovery | Missing structured investigation progress | Directly addressed |
 | Standalone recent-action context omission | Runner/context integration mismatch | Requires a runner fix |
-| Agentic-loop results bypass EvidenceStore | Pipeline integration gap | Requires integration |
+| Agentic-loop Evidence retention | Dedicated persistence path now writes Evidence to the workspace-scoped SQLite EvidenceStore; shared result-processing pipeline remains separate | Evidence persistence is connected; pipeline alignment is a separate question |
 | Processor does not persist emitted evidence | Persistence/integration gap | Requires a store write path |
 | Duplicate blocks without meaningful progress | Missing structured attempt and question state | Directly addressed |
 | Critic advice not visibly acted upon | Missing advice disposition | Directly addressed |
@@ -788,7 +792,7 @@ The responsibilities remain distinct:
 | EvidenceRetriever | Preserve |
 | Repository/workspace isolation | Preserve |
 | Thread-level retrieval filtering | Preserve |
-| Evidence extraction | Integrate with the active execution path |
+| Agentic Loop Evidence retention | Already connected through a dedicated direct-retention path; alignment with the shared `process_tool_result()` / `extract_evidence()` pipeline remains a separate design question |
 | Decision Context Builder | Extend to project Investigation State |
 | Investigation State | Add as a new responsibility |
 | Self-improvement / global Agent Knowledge | Keep separate and deferred |
@@ -842,8 +846,9 @@ A staged approach is safer.
 - Identify the shared boundary between standalone and graph execution.
 - Determine where a structured ActionAttempt should be created.
 - Determine where its result should update Investigation State.
-- Identify the correct integration point for `process_tool_result()`.
-- Define how EvidenceRecord persistence is invoked.
+- Review the existing `retain_agentic_loop_evidence()` path and decide whether it should remain specialized or be aligned with `process_tool_result()`.
+- Preserve the invariant that indexing happens only after EvidenceRecord persistence.
+- Define any additional Evidence processing required by the Agentic Loop without duplicating EvidenceStore ownership.
 - Ensure both execution paths produce equivalent investigation state.
 
 ### Stage 3 — Minimal vertical implementation
@@ -1076,3 +1081,30 @@ This amendment records the subsequent architectural discussion and supersedes th
 - The existing R1.3-C gate remains unchanged and in progress as previously recorded.
 - This amendment does not waive, reorder, or mark complete any Prototype 3 requirement.
 - This amendment does not authorize changes to the runtime, graph, memory models, or persistence implementation.
+
+### 17.8 Current source status: Evidence retention and TaskPlan-memory coupling
+
+The current source was rechecked after the original investigation. This section records the current implementation separately from the target architecture decisions above.
+
+**Evidence retention:**
+
+- The shared `execute_selected_capability()` operation calls `retain_agentic_loop_evidence()` for returned capability results.
+- `build_agentic_loop_evidence()` constructs the EvidenceRecord from the original capability result and its ToolResultRecord metadata.
+- `retain_agentic_loop_evidence()` obtains the workspace-scoped store through `get_workspace_evidence_store(workspace_root)` and persists the record under the current thread.
+- The current store is `SQLiteEvidenceStore`, with a database path derived from the resolved workspace identity under the application's user-data directory. This replaces the earlier description of active-loop Evidence retention as process-local.
+- After persistence, the operation calls `index_persisted_evidence()` as a best-effort projection. Indexing failure is logged and does not undo Evidence persistence or change a successful capability outcome.
+- The Agentic Loop still does not call `process_tool_result()` or `extract_evidence()`. Its direct Evidence-retention path is connected, but it remains distinct from the shared Runtime Processing Pipeline.
+
+Accordingly, the original report's claim that active Agentic Loop results are not written to EvidenceStore is superseded. The remaining question is whether the dedicated Evidence path should stay specialized or be aligned with the shared result-processing pipeline. That is not an absence-of-retention issue.
+
+**Existing TaskPlan-memory coupling:**
+
+The current `agentic_loop_context.py` still reads the `active_memory` state value and renders an "Active Task Memory" section in the Agentic Loop prompt context. It also formats `task_plan` and `execution_memory` into that context. The shared capability operation also carries an `active_memory` value through its result structure.
+
+This current-source observation must be distinguished from the target architecture decision:
+
+- **Target architecture:** the Agentic Loop's dedicated memory architecture must not depend on or reuse TaskPlan-oriented `ActiveTaskMemory`.
+- **Current implementation:** the Agentic Loop context builder still consumes the active-memory state value and includes TaskPlan-related context fields.
+- **Implementation implication:** a later source change will need to remove or replace these TaskPlan-oriented memory/context dependencies as part of the dedicated Agentic Loop memory design. This report amendment does not make that code change.
+
+The exact scope of decoupling remains to be established during implementation analysis. The presence of task_plan and execution_memory in the existing context does not, by itself, decide whether each field should be removed, transformed, or replaced.

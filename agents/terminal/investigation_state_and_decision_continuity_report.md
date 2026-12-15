@@ -724,7 +724,7 @@ The result-processing pipeline produces:
 - extracted evidence,
 - completeness information.
 
-The active agentic-loop path must eventually be integrated with this pipeline.
+The active Agentic Loop already retains Evidence through its dedicated persistence path (Section 17.8). Whether its result processing should be aligned with this shared pipeline remains an open integration-design question.
 
 ### Step 7: Update investigation progress
 
@@ -936,7 +936,7 @@ It can record observations, retain artifacts, block duplicate actions, and consu
 - what constraints now apply,
 - and what advice has or has not been acted upon.
 
-Prototype 3 should therefore be extended with **Investigation State / Decision Continuity**.
+The Agentic Loop should therefore be given a dedicated memory architecture that includes **Investigation State / Decision Continuity**, without reusing TaskPlan-oriented `ActiveTaskMemory`.
 
 The original evidence architecture remains valid. The proposed change adds the missing connection between acquired knowledge and the investigative process that produces it.
 
@@ -945,7 +945,7 @@ The original evidence architecture remains valid. The proposed change adds the m
 That is the central architectural change recommended by this report.
 
 **Implementation status:** Not started.  
-**Design status:** Proposed; contracts and ownership require agreement.  
+**Design status:** Initial architectural ownership decisions clarified; detailed contracts, lifecycle, persistence, and integration design remain open.  
 **Prototype 3 R1.3-C:** Unchanged; existing validation gate remains in progress.
 
 ---

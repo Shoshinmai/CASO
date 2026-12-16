@@ -914,6 +914,44 @@ The following decisions should be settled before implementation:
 
 These are design questions, not reasons to introduce speculative implementation fields immediately.
 
+### 15.1 Discussion 1: Investigation-State-Oriented vs. History-Oriented Memory
+
+The first design discussion examined two possible foundations for the Agentic Loop's memory architecture.
+
+**Investigation-state-oriented memory**
+
+The system maintains an explicit representation of the investigation's current progress. Previous decisions, attempts, observations, and EvidenceRecords support updates to this state.
+
+The next decision can directly access the current investigation understanding without reconstructing the entire history.
+
+The principal concern is state correctness: an incorrect or insufficiently supported update could make the persisted investigation state inaccurate.
+
+**History-oriented memory**
+
+The system maintains an authoritative sequence of decisions, actions, and outcomes. Current investigation progress is reconstructed from this history.
+
+This provides a natural audit trail and preserves how the agent reached its conclusions. However, reconstruction, replay consistency, and growing history introduce additional complexity.
+
+**Hybrid possibility**
+
+A third possibility is to maintain both:
+
+- Action History as a record of decisions and execution events.
+- Investigation State as the current structured understanding of the investigation.
+
+The two representations would have distinct responsibilities. Action History would explain what happened; Investigation State would communicate where the investigation currently stands.
+
+EvidenceStore would remain the authoritative owner of EvidenceRecords.
+
+Working Context would remain a derived, bounded projection.
+
+**Status: OPEN — No architecture selected.**
+
+The next discussion must establish:
+1. Whether Investigation State or Action History should be authoritative for current investigation progress.
+2. Whether both should be maintained as authoritative records with explicit reconciliation rules.
+3. How inconsistencies between historical events and the current investigation state should be handled.
+
 ---
 
 ## 16. Final Conclusion

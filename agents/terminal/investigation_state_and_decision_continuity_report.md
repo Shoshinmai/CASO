@@ -1223,6 +1223,42 @@ By contrast, if the runtime permits the action and the `read_file` capability be
 
 Action History records a decision even when the runtime blocks it, but an execution attempt exists only when the selected capability actually begins executing. Pre-execution rejection is therefore a decision disposition, not an execution attempt.
 
+
+### 15.7 Discussion 4 follow-up: Execution-Attempt Boundary
+
+A follow-up discussion considered when an execution attempt should be said to exist: when the runtime receives an Agent-selected action, or only when the selected capability actually begins execution.
+
+**Decision: Adopt Option A — an execution attempt begins only when capability execution actually starts.**
+
+Receiving, validating, or rejecting an action request does not, by itself, constitute an execution attempt. If the runtime blocks an action before the capability starts executing, Action History must preserve the Agent's decision and the reason it did not proceed, but it must not create an execution-attempt record for work that never began.
+
+For example, suppose the Agent selects `read_file` with a path outside the permitted workspace:
+
+```text
+Decision:
+  Action: read_file
+  Arguments: { path: "/outside/workspace/secret.txt" }
+  Disposition: Blocked before execution
+  Reason: Path is outside the permitted workspace
+
+Execution attempt:
+  None — capability execution did not start
+```
+
+**Recording boundary:**
+
+- The Agent's action-selection decision is recorded regardless of whether execution proceeds.
+- A pre-execution rejection, validation failure, or policy block is recorded as the decision's disposition or outcome, not as an execution attempt.
+- An execution-attempt record is created only once the capability crosses the execution boundary and actually starts.
+- Failures that occur after capability execution starts, including execution errors or timeouts, belong to an execution attempt because the capability began executing.
+- The decision record must make it possible to distinguish an action that was blocked before execution from an action that ran and failed.
+
+The exact technical point at which each capability is considered to have started, especially for asynchronous or delegated execution, remains an implementation-contract question. The conceptual boundary is that an attempt represents capability work that actually began, not merely a request that the runtime received.
+
+**Decision status: AGREED.**
+
+An execution attempt exists only when capability execution actually starts. Actions blocked before that boundary remain recorded as decisions with a blocked/non-executed disposition and have no execution-attempt record.
+
 ---
 
 ## 16. Final Conclusion

@@ -1001,6 +1001,80 @@ An execution/run is one invocation of the Agentic Loop. An investigation is the 
 
 **Status:** Current implementation behavior confirmed; long-term interruption and continuation semantics deferred.
 
+
+### 15.3 Discussion 3: One Investigation per Invocation and Dynamic Investigation Scope
+
+The next discussion considered whether one Agentic Loop invocation should represent exactly one investigation or whether a single invocation should manage multiple independent investigations.
+
+**Decision: Adopt one investigation per Agentic Loop invocation for the current architecture (Option A).**
+
+The rationale is that the current Agentic Loop receives one primary goal and iteratively chooses actions to make progress toward that goal. Multiple questions, information needs, and lines of inquiry do not, by themselves, constitute multiple investigations. They can be managed as parts of one coherent investigation.
+
+Under this decision:
+
+- One invocation owns one investigation with one primary objective.
+- That investigation may contain multiple questions or information needs.
+- The investigation may pursue multiple related lines of inquiry when they contribute to the same primary objective.
+- The invocation produces one terminal investigation result.
+- Managing multiple independently completed investigations and aggregating their results within one invocation is outside the current design.
+
+**Dynamic question set:**
+
+The initial question set is not fixed for the lifetime of the investigation. As the Agent learns more, it may discover that the existing questions are insufficient to explain the problem or satisfy the primary objective. It must be possible to add a new question to the same investigation when that question is relevant to the original objective.
+
+For example, consider the goal:
+
+> Investigate why my application is failing to start.
+
+The investigation may initially contain these questions:
+
+1. Is the application configuration valid?
+2. Are all required dependencies available?
+3. Are there errors during application initialization?
+
+While inspecting configuration, the Agent discovers that the database host is reachable and the connection string appears valid, but authentication fails. This discovery motivates a new question:
+
+> Why is database authentication failing?
+
+The new question is added to the existing investigation. It does not create a second investigation, discard previous findings, or rewrite the Action History. The investigation now contains the initial questions plus the newly discovered information need.
+
+**Investigation-scope principles agreed so far:**
+
+1. **One primary objective:** An investigation is organized around the goal that caused it to be created.
+2. **Dynamic questions:** The investigation's questions or information needs may be added as discoveries reveal gaps in the current inquiry.
+3. **Question refinement:** Existing questions may need to be made more specific as the Agent develops a better understanding. The exact update semantics remain to be designed.
+4. **Preserve history:** Adding or refining a question must not rewrite the historical decisions, attempts, or outcomes that led to that change.
+5. **Keep the objective boundary:** A newly discovered question belongs to the investigation when it contributes to satisfying or explaining the original objective. An unrelated issue should not automatically expand the investigation.
+6. **Progress is not execution success:** The existence of findings or completion of individual questions does not, by itself, prove that the primary objective has been satisfied. Completion semantics remain a separate design question.
+
+**Illustrative state after the new question is added:**
+
+| Question | Illustrative status |
+|---|---|
+| Is the application configuration valid? | Established, subject to supporting evidence |
+| Are all required dependencies available? | Unresolved |
+| Are there errors during application initialization? | Unresolved |
+| Why is database authentication failing? | Open |
+
+The statuses above are illustrative only; the authoritative status vocabulary and transition rules remain to be designed.
+
+**Relationship to the hybrid memory decision:**
+
+- Investigation State represents the current question set and its interpreted progress.
+- Action History records the decision and actions that led the Agent to identify and add the new question, including the rationale and relevant outcome references.
+- EvidenceStore remains authoritative for source-grounded EvidenceRecords supporting the findings.
+- Working Context presents a bounded projection of the relevant current questions, progress, history, and retrieved evidence to the next decision.
+
+The new question should not become authoritative merely because an LLM proposed it. The validation and update authority for question creation and refinement remain open design topics.
+
+**Decision status: AGREED for the current architecture.**
+
+One invocation will represent one investigation, and that investigation will have one primary objective with a dynamically extensible set of related questions. Multiple independent investigations within one invocation are not part of the current design.
+
+**Remaining lifecycle questions:**
+
+This decision does not yet settle how an invocation's investigation is created, assigned an identity, closed, or represented when a later invocation repeats or continues a similar goal. Those questions remain open, particularly because the current implementation does not provide a supported pause/resume or mid-execution user-interruption contract. The previously recorded deferral in Section 15.2 remains in force.
+
 ---
 
 ## 16. Final Conclusion

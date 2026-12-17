@@ -969,6 +969,38 @@ The original history remains intact while the current investigation understandin
 
 The next discussion will establish the scope and lifecycle of these responsibilities: what constitutes an investigation, how it relates to a conversation thread, and how it continues across separate invocations or process restarts.
 
+### 15.2 Discussion 2: Current Execution Lifecycle Constraint
+
+During the investigation-scope discussion, the current Agentic Loop execution architecture was inspected to establish which lifecycle scenarios are supported today.
+
+**Current source findings:**
+
+1. The active graph executes the Agentic Loop internally until a terminal action or failure.
+2. `runtime_graph.py` defines a `MemorySaver`, but the active graph compilation does not pass it as a checkpointer.
+3. `task_initializer_node()` creates a new `TaskContext` and resets Agentic Loop observations, action summaries, decision counters, critic state, and result.
+4. Incoming `thread_memory` is retained when present, but this does not establish Agentic Loop investigation restoration.
+5. The standalone `run_agentic_loop()` uses an internal loop and returns only when a terminal condition or failure occurs.
+6. No user-facing interruption, mid-execution goal modification, or investigation-resumption contract is established by the inspected implementation.
+
+**Design consequence:**
+
+The current architecture should be treated as an uninterrupted execution lifecycle.
+
+The following questions are therefore deferred until interruption and continuation become supported capabilities:
+
+- Modifying an active investigation's goal.
+- Narrowing or expanding an active investigation while it is executing.
+- Merging active investigations.
+- Resuming an interrupted investigation.
+
+These questions must not prematurely complicate the initial memory architecture.
+
+**Important distinction:**
+
+An execution/run is one invocation of the Agentic Loop. An investigation is the coherent effort to satisfy a goal. They may correspond one-to-one in the current implementation, but their conceptual responsibilities and lifetimes should not be assumed identical without an explicit decision.
+
+**Status:** Current implementation behavior confirmed; long-term interruption and continuation semantics deferred.
+
 ---
 
 ## 16. Final Conclusion

@@ -1129,6 +1129,30 @@ The Agentic Loop will use decision-and-execution history. Action History will pr
 
 The precise event model, fields, retention policy, and persistence boundaries remain open for later design.
 
+
+### 15.5 Discussion 4 follow-up: Action History Granularity
+
+A follow-up discussion considered whether Action History should record every capability-selection decision or only a selected subset of significant decisions.
+
+**Decision: Record every actual capability-selection decision, with a concise justification.**
+
+Action History should not be limited to exceptional events such as retries, changes in approach, newly added questions, or responses to critic advice. Routine capability selections also form part of the investigative path and can be important when reconstructing why the Agent reached a finding or how it obtained supporting information.
+
+For example, if the Agent selects `read_file` to inspect a configuration file, that selection should have a decision record even if the read succeeds normally and does not cause a change in approach. The record should identify the question being addressed and briefly explain why reading that file is the appropriate next action. The associated execution attempt and outcome should be linked to that decision.
+
+**Recording boundary:**
+
+- Record each actual capability-selection decision made by the Agent.
+- Record the concise operational justification for the selection, not a full internal reasoning transcript.
+- Link the decision to the resulting execution attempt and outcome when execution occurs.
+- Preserve the distinction between a selected action that executes, one that is blocked, and one that is abandoned or otherwise does not proceed.
+- Continue recording other consequential investigation decisions already covered in Section 15.4, including critic-advice disposition and decisions that introduce or refine investigation questions.
+- Do not create records for every internal model thought, token, or unexpressed deliberation. The recordable unit is an identifiable decision made by the Agent in the investigation workflow.
+
+The intent is comprehensive decision continuity without turning Action History into a verbose conversational or reasoning transcript. The exact representation, storage cost controls, summarization/retention policy, and archival strategy remain open design questions; they must not silently remove the authoritative record of what decisions and attempts occurred.
+
+**Decision status: AGREED.**
+
 ---
 
 ## 16. Final Conclusion

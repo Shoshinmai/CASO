@@ -1075,6 +1075,60 @@ One invocation will represent one investigation, and that investigation will hav
 
 This decision does not yet settle how an invocation's investigation is created, assigned an identity, closed, or represented when a later invocation repeats or continues a similar goal. Those questions remain open, particularly because the current implementation does not provide a supported pause/resume or mid-execution user-interruption contract. The previously recorded deferral in Section 15.2 remains in force.
 
+
+### 15.4 Discussion 4: Decision-and-Execution Action History
+
+The next design discussion considered what the Agentic Loop's Action History should preserve.
+
+**Option A — Execution-oriented history:** Record executed actions and their outcomes. This preserves what the Agent did, but may not preserve why it selected an action or why it changed approach after an outcome.
+
+**Option B — Decision-and-execution history:** Record consequential investigative decisions as well as their associated execution attempts and outcomes. This preserves both what the Agent did and the concise decision context needed to understand how the investigation progressed.
+
+**Decision: Adopt Option B.**
+
+Action History must preserve consequential decisions and their relationship to execution. It is not merely a chronological list of tool calls.
+
+For example, consider an investigation into why an application cannot connect to its database:
+
+1. The Agent decides to search for database configuration because its location is unknown.
+2. It executes a file search and discovers candidate files.
+3. The Agent decides to read a candidate configuration path because it appears relevant.
+4. The read fails because the path does not exist.
+5. The Agent decides to broaden discovery because the configuration location remains unknown and the earlier path was incorrect.
+6. It executes the broader search, discovers the actual path, and reads the file.
+7. The resulting information helps establish that the configured database port is incorrect.
+
+A decision-and-execution history preserves the links between the investigation question, the selected approach, the concise reason for selecting it, the attempt, and the resulting outcome. This makes the change in approach after the failed read understandable rather than leaving only a sequence of tool names and results.
+
+**Conceptual responsibilities of Action History:**
+
+- **Decision record:** Preserve the consequential investigative choice, the question or information need it addresses, the selected approach, and a concise justification.
+- **Attempt record:** Preserve what was actually attempted, including the capability/tool and arguments, and whether it executed, failed, was blocked, or otherwise did not proceed.
+- **Outcome linkage:** Link the attempt to its execution outcome and relevant observation, artifact, or EvidenceRecord references.
+- **Decision-to-attempt relationship:** Preserve which attempt or attempts resulted from a decision. A decision may be blocked or abandoned before execution; that fact should remain distinguishable from an executed attempt.
+- **Change-of-approach continuity:** Preserve the subsequent decision that responds to a failed, incomplete, or unhelpful attempt, including the relevant prior outcome reference.
+- **Advice disposition:** Preserve consequential decisions about critic advice, such as whether it was followed, rejected, deferred, or already addressed, with a concise justification and relevant references.
+
+The exact record types, fields, identifiers, and relationship cardinalities remain to be designed. This decision establishes the information Action History must preserve; it does not prescribe a schema or require a separate storage system for every conceptual record.
+
+**Rationale is not a private reasoning transcript:**
+
+Action History should retain concise, structured decision justifications that are useful for understanding and auditing the investigation. It should not attempt to store every internal LLM reasoning step or reproduce a private chain-of-thought transcript. The purpose is to capture the operational basis for a consequential decision, not the model's full internal deliberation.
+
+**History integrity and ownership:**
+
+1. Action History is historical. It preserves what was decided and attempted, including unsuccessful attempts and decisions that were later shown to be incorrect. New events may explain or supersede earlier conclusions, but the historical record should not be rewritten to make past decisions appear correct.
+2. Investigation State remains authoritative for the current interpreted understanding and progress. It may change when new information changes the investigation's conclusions.
+3. EvidenceStore remains authoritative for retained source-grounded EvidenceRecords. Action History should link to evidence and observations rather than duplicate their complete contents.
+4. Raw execution results and artifacts should remain with their respective execution/artifact mechanisms where appropriate. Action History should preserve the relevant references and decision context, not become another raw-output store.
+5. Action History should associate decisions and attempts with the relevant investigation and, where applicable, the question or information need they address.
+
+**Decision status: AGREED.**
+
+The Agentic Loop will use decision-and-execution history. Action History will preserve consequential investigative decisions, concise justifications, associated attempts and outcomes, and links to relevant observations, artifacts, and EvidenceRecords. It will not be a transcript of all internal model reasoning.
+
+The precise event model, fields, retention policy, and persistence boundaries remain open for later design.
+
 ---
 
 ## 16. Final Conclusion

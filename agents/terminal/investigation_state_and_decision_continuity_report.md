@@ -831,15 +831,19 @@ The implementation should not begin by creating all four records and wiring them
 
 A staged approach is safer.
 
-### Stage 1 — Design contracts
+### Stage 1 — Core design contracts (entry gate for implementation)
 
-- Define Investigation State ownership and lifecycle.
-- Define the four conceptual records.
-- Define links to existing observations, artifacts, and evidence.
-- Define which fields are authoritative and which are derived.
-- Define how question statuses are updated.
-- Define how advice disposition is recorded.
-- Define the boundary between deterministic constraints and LLM interpretation.
+Define the minimum contracts needed to build and verify one complete investigation loop:
+
+- Define Investigation State ownership and the one-investigation-per-invocation lifecycle.
+- Define the minimum question and finding concepts, including the question status vocabulary and how uncertainty, completeness, and supporting EvidenceRecords are represented.
+- Define the Action History decision/attempt contract established in Sections 15.4–15.7.
+- Define how proposed question and progress updates are validated before becoming authoritative Investigation State.
+- Define the minimum Working Context projection required by the next Agent decision.
+- Define the links among questions, findings, decisions, execution attempts, observations, artifacts, and existing EvidenceRecords.
+- Distinguish deterministic runtime enforcement from LLM-assisted interpretation.
+
+This is a minimum viable contract, not a requirement to settle every schema detail, storage optimization, recovery scenario, or runtime edge case before coding.
 
 ### Stage 2 — Runtime integration analysis
 
@@ -850,6 +854,19 @@ A staged approach is safer.
 - Preserve the invariant that indexing happens only after EvidenceRecord persistence.
 - Define any additional Evidence processing required by the Agentic Loop without duplicating EvidenceStore ownership.
 - Ensure both execution paths produce equivalent investigation state.
+
+**Implementation start gate**
+
+Begin Stage 3 when the following are sufficiently defined to implement one end-to-end slice:
+
+1. The Agent can create an investigation with one primary objective and an initial set of questions.
+2. A selected action can be recorded as a decision with a concise justification, and its execution attempt (if execution starts) can be linked to it.
+3. A capability result can be associated with the relevant question and linked to its observation and any persisted EvidenceRecord.
+4. A validated update can change the Investigation State based on that result.
+5. The next Agent decision can receive a bounded Working Context reflecting that update.
+6. The integration point for the first execution path is identified; the same contract must then be verified across standalone and graph execution.
+
+Once these conditions are met, implementation should start with the Stage 3 vertical slice. Do not wait for Stage 4 control enhancements, full production hardening, or edge cases that can be handled safely when they actually arise. A deferred detail must not block the first slice unless it affects one of the agreed ownership, provenance, or execution-boundary invariants.
 
 ### Stage 3 — Minimal vertical implementation
 
@@ -1194,7 +1211,8 @@ This decision concerns Agent-selected actions and their corresponding attempts. 
 The Action History will represent each new Agent-selected action as a new decision associated with one execution attempt at most. Agent-selected retries and alternative approaches create new decision records rather than adding more attempts to the prior decision.
 
 
-### 15.7 Discussion 4 follow-up: Execution Attempt Boundary
+
+### 15.7 Discussion 4 follow-up: Execution-Attempt Boundary
 
 A follow-up discussion considered when an execution attempt should be considered to have occurred: when the runtime receives an Agent-selected action, or only when the selected capability actually begins executing.
 
@@ -1208,7 +1226,7 @@ For example, the Agent selects `read_file` with a path outside the permitted wor
 - **Decision disposition:** Record that the runtime blocked or rejected the selected action before execution.
 - **Execution attempt:** None, because the capability did not begin executing.
 
-By contrast, if the runtime permits the action and the `read_file` capability begins executing but then returns an error, an execution attempt exists and its outcome records that failure.
+By contrast, if the runtime permits the action and the capability begins executing but then returns an error, an execution attempt exists and its outcome records that failure.
 
 **Boundary principles:**
 
@@ -1216,48 +1234,24 @@ By contrast, if the runtime permits the action and the `read_file` capability be
 2. A pre-execution rejection, policy block, or validation failure is represented as the disposition of the decision; it does not create an execution attempt.
 3. An execution attempt is created when the selected capability actually begins executing.
 4. Once execution has begun, its result is recorded against that attempt, including success, failure, or an incomplete outcome.
-5. A blocked decision must remain distinguishable from an executed attempt that failed. The history must not imply that a capability ran when the runtime prevented it from starting.
+5. A blocked decision must remain distinguishable from an executed attempt that failed.
 6. The exact runtime event or instrumentation point that establishes the capability-start boundary remains an implementation-contract question.
 
 **Decision status: AGREED.**
 
 Action History records a decision even when the runtime blocks it, but an execution attempt exists only when the selected capability actually begins executing. Pre-execution rejection is therefore a decision disposition, not an execution attempt.
 
+### 15.8 Deferred implementation detail: Automatic internal retries
 
-### 15.7 Discussion 4 follow-up: Execution-Attempt Boundary
+The discussion raised a possible case in which a capability or runtime component transparently retries an internal operation without another Agent-selected action.
 
-A follow-up discussion considered when an execution attempt should be said to exist: when the runtime receives an Agent-selected action, or only when the selected capability actually begins execution.
+**Decision: Defer this detail until implementation encounters a concrete need.**
 
-**Decision: Adopt Option A — an execution attempt begins only when capability execution actually starts.**
+The conceptual Action History contract already distinguishes Agent-selected decisions from capability execution. It is not necessary to design a separate representation for every possible internal retry mechanism before beginning implementation.
 
-Receiving, validating, or rejecting an action request does not, by itself, constitute an execution attempt. If the runtime blocks an action before the capability starts executing, Action History must preserve the Agent's decision and the reason it did not proceed, but it must not create an execution-attempt record for work that never began.
+When a concrete capability or runtime path uses automatic retries, its representation can be decided at that point without reopening the agreed principles for Agent-selected decisions and pre-execution blocks.
 
-For example, suppose the Agent selects `read_file` with a path outside the permitted workspace:
-
-```text
-Decision:
-  Action: read_file
-  Arguments: { path: "/outside/workspace/secret.txt" }
-  Disposition: Blocked before execution
-  Reason: Path is outside the permitted workspace
-
-Execution attempt:
-  None — capability execution did not start
-```
-
-**Recording boundary:**
-
-- The Agent's action-selection decision is recorded regardless of whether execution proceeds.
-- A pre-execution rejection, validation failure, or policy block is recorded as the decision's disposition or outcome, not as an execution attempt.
-- An execution-attempt record is created only once the capability crosses the execution boundary and actually starts.
-- Failures that occur after capability execution starts, including execution errors or timeouts, belong to an execution attempt because the capability began executing.
-- The decision record must make it possible to distinguish an action that was blocked before execution from an action that ran and failed.
-
-The exact technical point at which each capability is considered to have started, especially for asynchronous or delegated execution, remains an implementation-contract question. The conceptual boundary is that an attempt represents capability work that actually began, not merely a request that the runtime received.
-
-**Decision status: AGREED.**
-
-An execution attempt exists only when capability execution actually starts. Actions blocked before that boundary remain recorded as decisions with a blocked/non-executed disposition and have no execution-attempt record.
+**Status: DEFERRED — not an implementation entry requirement.**
 
 ---
 
@@ -1449,7 +1443,9 @@ This amendment records the subsequent architectural discussion and supersedes th
 - Action History, Knowledge/Evidence, and Working Context are identified as additional logical responsibilities to design alongside Investigation State.
 - The existing Prototype 3 Evidence Store and Retrieval responsibilities remain; ownership must not be duplicated.
 - The four-part decomposition is conceptual and requires detailed contract design.
-- No implementation is started or implied by this amendment.
+- No implementation changes have been made as part of these design discussions.
+- Implementation is intended to begin after the minimum contracts and runtime integration points described in Section 14 are established; it does not require resolving every low-level edge case in advance.
+- Automatic internal retry representation is explicitly deferred and is not a blocker for the first vertical implementation slice.
 
 **Unchanged constraints:**
 - The existing R1.3-C gate remains unchanged and in progress as previously recorded.

@@ -932,25 +932,42 @@ The system maintains an authoritative sequence of decisions, actions, and outcom
 
 This provides a natural audit trail and preserves how the agent reached its conclusions. However, reconstruction, replay consistency, and growing history introduce additional complexity.
 
-**Hybrid possibility**
+**Decision: Adopt a hybrid architecture with separate authority domains.**
 
-A third possibility is to maintain both:
+The Agentic Loop will maintain both Action History and Investigation State. They will have distinct responsibilities rather than competing to own the same information.
 
-- Action History as a record of decisions and execution events.
-- Investigation State as the current structured understanding of the investigation.
+| Responsibility | Authority |
+|---|---|
+| Which actions were attempted? | Action History |
+| What arguments and rationale were associated with an action? | Action History |
+| What execution outcome occurred? | Action History, linked to execution records |
+| What does the investigation currently understand? | Investigation State |
+| Which questions are established, uncertain, unresolved, or blocked? | Investigation State |
+| What source material supports a finding? | EvidenceStore |
+| What information reaches the next decision? | Working Context, as a derived projection |
 
-The two representations would have distinct responsibilities. Action History would explain what happened; Investigation State would communicate where the investigation currently stands.
+**Ownership principles:**
 
-EvidenceStore would remain the authoritative owner of EvidenceRecords.
+1. Action History preserves what happened, including unsuccessful attempts, decisions, and incorrect conclusions. Historical records must not be rewritten merely because the agent's understanding changes.
+2. Investigation State represents the current interpreted progress of the investigation. It can be updated when new information changes the agent's understanding.
+3. EvidenceStore remains authoritative for retained source-grounded EvidenceRecords.
+4. Working Context is derived from the authoritative information and is not an independent source of truth.
+5. Relationships between these responsibilities must be explicit. Investigation State should reference supporting EvidenceRecords and relevant historical events rather than duplicate their complete contents.
+6. A proposed investigation-state update must not automatically become authoritative merely because an LLM generated it. The update and validation responsibilities require further design.
 
-Working Context would remain a derived, bounded projection.
+**Example:**
 
-**Status: OPEN — No architecture selected.**
+Suppose the agent initially concludes that token expiration is checked by authentication middleware. Later, it discovers that expiration checking actually occurs in a separate service.
 
-The next discussion must establish:
-1. Whether Investigation State or Action History should be authoritative for current investigation progress.
-2. Whether both should be maintained as authoritative records with explicit reconciliation rules.
-3. How inconsistencies between historical events and the current investigation state should be handled.
+Action History preserves the original investigation actions and the earlier incorrect conclusion.
+
+Investigation State is updated to represent the corrected understanding, supported by the newly discovered evidence.
+
+The original history remains intact while the current investigation understanding changes.
+
+**Decision status: AGREED.**
+
+The next discussion will establish the scope and lifecycle of these responsibilities: what constitutes an investigation, how it relates to a conversation thread, and how it continues across separate invocations or process restarts.
 
 ---
 

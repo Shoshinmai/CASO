@@ -1193,6 +1193,36 @@ This decision concerns Agent-selected actions and their corresponding attempts. 
 
 The Action History will represent each new Agent-selected action as a new decision associated with one execution attempt at most. Agent-selected retries and alternative approaches create new decision records rather than adding more attempts to the prior decision.
 
+
+### 15.7 Discussion 4 follow-up: Execution Attempt Boundary
+
+A follow-up discussion considered when an execution attempt should be considered to have occurred: when the runtime receives an Agent-selected action, or only when the selected capability actually begins executing.
+
+**Decision: Adopt Option A — an execution attempt begins only when the selected capability actually starts executing.**
+
+A decision and an execution attempt are distinct records. The Agent's selection is recorded even if the runtime prevents it from executing. However, a request rejected before the capability begins execution must not be represented as an execution attempt.
+
+For example, the Agent selects `read_file` with a path outside the permitted workspace:
+
+- **Decision record:** Preserve the Agent's selection, the question it was intended to address, and its concise justification.
+- **Decision disposition:** Record that the runtime blocked or rejected the selected action before execution.
+- **Execution attempt:** None, because the capability did not begin executing.
+
+By contrast, if the runtime permits the action and the `read_file` capability begins executing but then returns an error, an execution attempt exists and its outcome records that failure.
+
+**Boundary principles:**
+
+1. Every Agent-selected action decision is recorded, regardless of whether execution follows.
+2. A pre-execution rejection, policy block, or validation failure is represented as the disposition of the decision; it does not create an execution attempt.
+3. An execution attempt is created when the selected capability actually begins executing.
+4. Once execution has begun, its result is recorded against that attempt, including success, failure, or an incomplete outcome.
+5. A blocked decision must remain distinguishable from an executed attempt that failed. The history must not imply that a capability ran when the runtime prevented it from starting.
+6. The exact runtime event or instrumentation point that establishes the capability-start boundary remains an implementation-contract question.
+
+**Decision status: AGREED.**
+
+Action History records a decision even when the runtime blocks it, but an execution attempt exists only when the selected capability actually begins executing. Pre-execution rejection is therefore a decision disposition, not an execution attempt.
+
 ---
 
 ## 16. Final Conclusion

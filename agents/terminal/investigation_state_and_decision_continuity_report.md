@@ -917,19 +917,31 @@ Test cases should establish that:
 
 ---
 
-## 15. Open Questions
+## 15. Open Design Questions and Their Implementation Timing
 
-The following decisions should be settled before implementation:
+The following questions remain open, but they do not all need to be resolved before the first implementation slice. Their timing is governed by the staged plan and explicit implementation start gate in Section 14.
 
-1. Is Investigation State scoped to a single task/thread, with a separate repository-level knowledge domain?
-2. Should question status updates be proposed by the LLM and validated by deterministic rules, or should some status transitions be entirely deterministic?
-3. Which ActionAttempt fields must be persisted, and which can be reconstructed from existing execution records?
-4. Should critic advice disposition be recorded as part of the main-agent decision record or as a separate linked record?
-5. What is the authoritative lifecycle for evidence persistence and index projection?
-6. How should the system recover Investigation State when a process restarts?
-7. What is the appropriate relationship between the runtime decision budget and user-visible partial completion?
+**Core-contract questions — resolve before the first vertical slice:**
 
-These are design questions, not reasons to introduce speculative implementation fields immediately.
+1. What is the minimum Investigation State contract for questions, findings, status, uncertainty, completeness, and supporting EvidenceRecord references?
+2. Which question/progress updates may be proposed by the LLM, and what validation or deterministic rules are required before those updates become authoritative?
+3. Which decision and execution metadata must Action History persist directly, and which existing execution/observation/artifact records can it reference?
+4. What is the minimum Working Context contract required to give the next decision a bounded and trustworthy view of investigation progress, Action History, and relevant evidence?
+
+**Runtime integration questions — resolve before or during the first vertical slice, as required by the integration path:**
+
+5. What is the shared execution/result-processing boundary that can keep standalone and graph execution behavior consistent?
+6. What is the authoritative lifecycle for EvidenceRecord persistence and index projection, and does the Agentic Loop's specialized Evidence-retention path remain appropriate?
+7. Where should the first version of Investigation State and Action History live during an invocation, and what persistence is required by the current one-shot lifecycle?
+
+**Later-stage questions — do not block the first vertical slice unless implementation reveals a dependency:**
+
+8. Should critic advice disposition be represented within the main-agent decision record or as a separate linked record?
+9. How should Investigation State be recovered across process restarts or future resumable invocations?
+10. What is the appropriate relationship between the runtime decision budget and user-visible partial completion?
+11. What additional deterministic retry, decision-budget, and critic controls should be integrated after the basic continuity loop is working?
+
+These questions should be answered at the point their contracts are needed. The implementation start gate in Section 14, rather than the existence of a completely closed question list, determines when Stage 3 begins.
 
 ### 15.1 Discussion 1: Investigation-State-Oriented vs. History-Oriented Memory
 

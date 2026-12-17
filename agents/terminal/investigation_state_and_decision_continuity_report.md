@@ -1153,6 +1153,46 @@ The intent is comprehensive decision continuity without turning Action History i
 
 **Decision status: AGREED.**
 
+
+### 15.6 Discussion 4 follow-up: Decision-to-Attempt Cardinality
+
+A follow-up discussion considered whether one Agent-selected action decision may be associated with multiple execution attempts or whether each newly selected action should have its own decision record.
+
+**Decision: Adopt Option A — one Agent-selected action decision corresponds to one execution attempt.**
+
+Whenever the Agent selects a capability/action to address an investigation question, that selection is recorded as a decision. The execution attempt resulting from that selection is linked to that decision.
+
+If the attempt fails, produces an incomplete result, or otherwise does not achieve the intended progress, and the Agent then chooses to retry or take an alternative approach, the Agent's new selection is a new decision with its own associated attempt.
+
+For example:
+
+```text
+Decision 1: Read config/database.py
+    └── Attempt 1: Failed — file not found
+
+Decision 2: Search for the database configuration file
+    └── Attempt 2: Successful — discovered src/config/database.py
+
+Decision 3: Read src/config/database.py
+    └── Attempt 3: Successful — configuration retrieved
+```
+
+This preserves the distinction between the original action selection and the Agent's subsequent adaptation. It avoids grouping several different Agent choices under one broad decision and losing the rationale for each change in approach.
+
+**Relationship cardinality and outcomes:**
+
+- Each Agent-selected capability/action decision is associated with at most one execution attempt.
+- When the selected action is executed, its single execution attempt is linked to that decision.
+- The decision and its disposition must remain recordable even when execution does not occur, such as when the action is blocked or abandoned before execution. In such cases, the record must not imply that an execution attempt took place.
+- A retry or alternative action explicitly selected by the Agent is represented by a new decision and, if executed, its own attempt.
+- The decision record and attempt record remain conceptually distinct: the former captures the Agent's selection and concise justification; the latter captures what was executed and the outcome.
+
+This decision concerns Agent-selected actions and their corresponding attempts. Whether the runtime may perform transparent, automatic low-level retries within a single execution operation, and how those are represented, is not settled by this discussion and remains a separate runtime/execution contract question.
+
+**Decision status: AGREED.**
+
+The Action History will represent each new Agent-selected action as a new decision associated with one execution attempt at most. Agent-selected retries and alternative approaches create new decision records rather than adding more attempts to the prior decision.
+
 ---
 
 ## 16. Final Conclusion

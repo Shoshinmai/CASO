@@ -836,7 +836,8 @@ A staged approach is safer.
 Define the minimum contracts needed to build and verify one complete investigation loop:
 
 - Define Investigation State ownership and the one-investigation-per-invocation lifecycle.
-- Define Questions and Findings as separate concepts, including their statuses, and make the finding-to-question relationship explicit (each finding links to at least one question; a finding may support multiple questions).
+- Define Questions and Findings as separate concepts, including separate question and finding status contracts, and make the finding-to-question relationship explicit (each finding links to at least one question; a finding may support multiple questions).
+- Define finding lifecycle transitions so earlier conclusions can be challenged or superseded without silently rewriting history.
 - Define how uncertainty, completeness, and supporting EvidenceRecord references are represented for findings.
 - Define the Action History decision/attempt contract established in Sections 15.4–15.7.
 - Define how proposed question and progress updates are validated before becoming authoritative Investigation State.
@@ -924,7 +925,7 @@ The following questions remain open, but they do not all need to be resolved bef
 
 **Core-contract questions — resolve before the first vertical slice:**
 
-1. What is the minimum Investigation State contract for separate Questions and Findings, their status/uncertainty/completeness, explicit finding-to-question links, and supporting EvidenceRecord references?
+1. What is the minimum Investigation State contract for separate Questions and Findings, their independent status/lifecycle, uncertainty/completeness, explicit finding-to-question links, and supporting EvidenceRecord references?
 2. Which question/progress updates may be proposed by the LLM, and what validation or deterministic rules are required before those updates become authoritative?
 3. Which decision and execution metadata must Action History persist directly, and which existing execution/observation/artifact records can it reference?
 4. What is the minimum Working Context contract required to give the next decision a bounded and trustworthy view of investigation progress, Action History, and relevant evidence?
@@ -1332,6 +1333,48 @@ The EvidenceRecord preserves source-grounded material and provenance. The findin
 Questions and Findings are separate conceptual entities within Investigation State. Every finding must link explicitly to at least one question it helps answer. A finding may be linked to multiple relevant questions, and a question may have multiple findings. Evidence remains separately owned by EvidenceStore.
 
 The concrete data model, finding status vocabulary, support requirements, confidence representation, and rules for revising or superseding findings remain open design work.
+
+
+### 15.10 Discussion 5 follow-up: Finding Status
+
+A follow-up discussion considered whether a finding should simply be edited whenever the Agent's understanding changes, or whether findings should have an explicit lifecycle status of their own.
+
+**Option A — Current-understanding-only findings:** Update a finding in place when later information changes the Agent's understanding. Action History preserves the earlier decision and interpretation.
+
+**Option B — Findings with explicit lifecycle status:** Give each finding a status that communicates its current standing. When a conclusion is challenged or replaced, the earlier finding remains represented but its status changes; the newer or corrected finding is represented separately and linked to its supporting evidence and relevant question(s).
+
+**Decision: Adopt Option B — Findings have an explicit status independent of the status of the questions they answer.**
+
+A question's status and a finding's status describe different things:
+
+- **Question status** describes the investigation's progress toward resolving an information need.
+- **Finding status** describes the current standing of a particular interpreted conclusion.
+
+For example, the question "What database port does the application effectively use?" may remain unresolved while the Agent has a tentative finding about one configuration file. Later, another configuration source may show that the first value is overridden. The Agent can preserve the earlier finding as superseded and record a new finding describing the effective configuration. The question's status is updated separately based on the total available findings and evidence.
+
+**Illustrative example:**
+
+| Finding | Related question | Illustrative status |
+|---|---|---|
+| F1: One configuration file sets the port to 5433. | Q1: What database port does the application effectively use? | Superseded as an effective-configuration conclusion |
+| F2: The active configuration overrides the port to 5432. | Q1: What database port does the application effectively use? | Supported |
+
+The example is intended to show the distinction between a finding's lifecycle and the question's progress. The exact status vocabulary and transition rules have not yet been selected.
+
+**Finding lifecycle principles:**
+
+1. A finding's status is maintained separately from the status of every question linked to it.
+2. When later information challenges, corrects, or replaces a finding, the system must preserve the earlier finding and its historical relationships rather than silently rewriting it.
+3. A revised or replacement conclusion should be represented in a way that preserves its relationship to the prior finding, its supporting EvidenceRecords, and the relevant question(s).
+4. A finding may be tentative or uncertain even while its related question remains open. Conversely, one supported finding does not automatically mean the entire question is resolved.
+5. Finding status must not be treated as a substitute for evidence provenance, source completeness, or confidence. Those concerns need explicit representation and validation in the detailed contract.
+6. Action History records the decisions and attempts that caused a finding to be proposed, challenged, revised, superseded, or otherwise change status.
+
+**Decision status: AGREED.**
+
+Each Finding will have an explicit lifecycle status, independent of the status of its related Question(s). Earlier findings are preserved when the Agent's understanding changes; their status and links make their current standing inspectable.
+
+The authoritative finding-status vocabulary, allowed transitions, rules for challenging or superseding findings, and relationship to confidence and evidence sufficiency remain open design work.
 
 ---
 

@@ -942,7 +942,7 @@ Design and implementation proceed iteratively. The questions below are not a gat
 
 **Investigation State questions:**
 
-1. What are the concrete Question and Finding fields, status vocabularies, and validation rules?
+1. What are the concrete Investigation, Question, and Finding fields, identifiers, and validation rules, including the explicit relationship cardinalities?
 2. What is the complete Finding status transition matrix and validation contract, including how a new Finding links to an earlier `SUPERSEDED` or `RETRACTED` Finding when a conclusion is revisited?
 3. How are uncertainty, completeness, confidence, and supporting EvidenceRecord references represented without confusing a Finding with its source evidence?
 4. Which question/finding updates may be proposed by the LLM, and what validation is required before they become authoritative?
@@ -1508,16 +1508,44 @@ The design discussions have established the main conceptual boundaries for Inves
 
 **Minimum work before the first Investigation State code slice:**
 
-1. Agree on the initial Question status vocabulary and what each status means.
-2. Agree on the minimum fields and identifiers for Investigation, Question, and Finding, including explicit Question-to-Finding links and Finding-to-EvidenceRecord references.
+1. Agree on the minimum fields and identifiers for Investigation, Question, and Finding, including explicit Question-to-Finding links and Finding-to-EvidenceRecord references.
 
-The existing decisions already establish the primary objective, dynamic question set, separate Finding entity, Finding status vocabulary, terminal handling for `SUPERSEDED` and `RETRACTED`, and EvidenceStore ownership. These are sufficient architectural constraints for shaping the first domain-model slice.
+The initial Question status vocabulary is now agreed in Section 15.15. The existing decisions also establish the primary objective, dynamic question set, separate Finding entity, Finding status vocabulary, terminal handling for `SUPERSEDED` and `RETRACTED`, and EvidenceStore ownership. These are sufficient architectural constraints for shaping the first domain-model slice.
 
 **Implementation sequence:**
 
-Immediately after the two minimum items above are settled, begin the first code slice: introduce the dedicated Investigation/Question/Finding domain models and focused validation tests. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
+Once the minimum fields, identifiers, and relationship rules are agreed, begin the first code slice: introduce the dedicated Investigation/Question/Finding domain models and focused validation tests. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
 
 This checkpoint is a sequencing agreement, not a claim that implementation has already begun. Source-code changes and tests must be recorded separately from report-only design amendments.
+
+
+### 15.15 Discussion 5 follow-up: Question Status Vocabulary
+
+A follow-up discussion established the initial status vocabulary for Investigation Questions.
+
+**Decision: Adopt the following five Question statuses.**
+
+| Status | Meaning |
+|---|---|
+| `OPEN` | The question has been identified, but active investigation has not yet begun. |
+| `IN_PROGRESS` | The Agent is actively investigating the question. |
+| `PARTIALLY_RESOLVED` | Some aspects of the question have been established, but additional information is still required. |
+| `RESOLVED` | Sufficient information has been established to answer the question for the purposes of the investigation. |
+| `BLOCKED` | Progress cannot currently continue because of a dependency, missing input, permission boundary, unavailable resource, or other limitation. |
+
+**Question and Finding status are independent:**
+
+- Question status describes progress toward resolving an information need.
+- Finding status describes the current standing of an individual interpreted conclusion.
+- Uncertainty belongs to the relevant Finding and its support assessment; a separate `UNCERTAIN` Question status is not introduced.
+- A question may have multiple findings with different statuses. The question's status must reflect the overall progress toward answering the question, not simply copy the status of one finding.
+- A `BLOCKED` question may become `IN_PROGRESS` again if the blocking condition is removed. A `PARTIALLY_RESOLVED` question may also return to active investigation if a gap or contradiction is discovered.
+
+The precise transition validation rules and criteria for deciding when a question is sufficiently resolved remain to be specified with the first implementation slice. The five statuses and their design-level meanings are agreed.
+
+**Decision status: AGREED.**
+
+The initial Question status vocabulary is `OPEN`, `IN_PROGRESS`, `PARTIALLY_RESOLVED`, `RESOLVED`, and `BLOCKED`. Finding uncertainty is represented at the Finding level rather than by adding an `UNCERTAIN` Question status.
 
 ---
 

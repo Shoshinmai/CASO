@@ -827,124 +827,145 @@ The Investigation State proposal is a separate architectural concern. It must no
 
 ## 14. Recommended Follow-up Work
 
-The implementation should not begin by creating all four records and wiring them into the runtime at once.
+**Working method: design and implementation proceed together.**
 
-A staged approach is safer.
+The architecture will be developed through short, reviewable vertical slices. We will not complete every design discussion or close every open question before writing code.
 
-### Stage 1 — Core design contracts (entry gate for implementation)
+For each slice:
 
-Define the minimum contracts needed to build and verify one complete investigation loop:
+1. Inspect the relevant current source and identify the narrowest safe integration point.
+2. Agree on the contract needed for that slice, including ownership, provenance, and lifecycle invariants.
+3. Implement that slice in the repository.
+4. Add or update focused tests that exercise the new behavior and its boundaries.
+5. Review the implementation and test results against the agreed design.
+6. Update this report with the decisions, implementation status, and any newly discovered design questions before moving to the next slice.
 
-- Define Investigation State ownership and the one-investigation-per-invocation lifecycle.
-- Define Questions and Findings as separate concepts, including separate question and finding status contracts, and make the finding-to-question relationship explicit (each finding links to at least one question; a finding may support multiple questions).
-- Use the agreed Finding status vocabulary (`PROPOSED`, `TENTATIVE`, `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, `RETRACTED`) and define the allowed transitions and their validation rules so earlier conclusions can be challenged or superseded without silently rewriting history.
-- Define how uncertainty, completeness, and supporting EvidenceRecord references are represented for findings.
-- Define the Action History decision/attempt contract established in Sections 15.4–15.7.
-- Define how proposed question and progress updates are validated before becoming authoritative Investigation State.
-- Define the minimum Working Context projection required by the next Agent decision.
-- Define the links among questions, findings, decisions, execution attempts, observations, artifacts, and existing EvidenceRecords.
-- Distinguish deterministic runtime enforcement from LLM-assisted interpretation.
+If implementation reveals that a contract is incomplete, pause only the affected slice, discuss the concrete issue, update the report, and then continue. Do not design speculative edge cases without a real implementation need.
 
-This is a minimum viable contract, not a requirement to settle every schema detail, storage optimization, recovery scenario, or runtime edge case before coding.
+### Stage 1 — Incremental Investigation State contract and implementation
 
-### Stage 2 — Runtime integration analysis
+Begin with the Investigation State concepts already agreed:
 
-- Identify the shared boundary between standalone and graph execution.
-- Determine where a structured ActionAttempt should be created.
-- Determine where its result should update Investigation State.
-- Review the existing `retain_agentic_loop_evidence()` path and decide whether it should remain specialized or be aligned with `process_tool_result()`.
-- Preserve the invariant that indexing happens only after EvidenceRecord persistence.
-- Define any additional Evidence processing required by the Agentic Loop without duplicating EvidenceStore ownership.
-- Ensure both execution paths produce equivalent investigation state.
+- One investigation per Agentic Loop invocation, with one primary objective and a dynamically extensible set of related questions.
+- Questions and Findings are separate concepts.
+- Every Finding links explicitly to at least one Question; a Finding may be linked to multiple relevant Questions, and a Question may have multiple Findings.
+- Findings have their own status, independent of Question status.
+- The initial Finding status vocabulary is `PROPOSED`, `TENTATIVE`, `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, and `RETRACTED`.
+- Finding status is revisable as evidence changes. At minimum, `SUPPORTED` and `CONTESTED` can move in either direction when justified. The transition semantics of `SUPERSEDED` and `RETRACTED` remain open.
+- EvidenceStore remains authoritative for source-grounded EvidenceRecords; Findings link to evidence rather than duplicating it.
 
-**Implementation start gate**
+For each concept, define only the fields, validation rules, and persistence requirements needed by the next working slice. Implement and test it before expanding the contract.
 
-Begin Stage 3 when the following are sufficiently defined to implement one end-to-end slice:
+### Stage 2 — Action History contract and implementation
 
-1. The Agent can create an investigation with one primary objective and an initial set of questions.
-2. A selected action can be recorded as a decision with a concise justification, and its execution attempt (if execution starts) can be linked to it.
-3. A capability result can be associated with the relevant question and linked to its observation and any persisted EvidenceRecord.
-4. A validated update can change the Investigation State based on that result.
-5. The next Agent decision can receive a bounded Working Context reflecting that update.
-6. The integration point for the first execution path is identified; the same contract must then be verified across standalone and graph execution.
+Incrementally implement the agreed Action History behavior:
 
-Once these conditions are met, implementation should start with the Stage 3 vertical slice. Do not wait for Stage 4 control enhancements, full production hardening, or edge cases that can be handled safely when they actually arise. A deferred detail must not block the first slice unless it affects one of the agreed ownership, provenance, or execution-boundary invariants.
+- Record every actual Agent capability-selection decision with a concise operational justification.
+- Associate each Agent-selected action decision with at most one execution attempt.
+- Create an execution-attempt record only when capability execution actually starts.
+- Preserve pre-execution blocks as decision dispositions, not execution attempts.
+- Link decisions and attempts to the relevant investigation/question and to execution outcomes, observations, artifacts, or EvidenceRecords.
+- Preserve consequential advice dispositions and finding changes as they are brought into scope.
 
-### Stage 3 — Minimal vertical implementation
+Reuse existing execution and observation records where appropriate. Avoid creating duplicate owners for raw results, artifacts, or EvidenceRecords.
 
-Begin with one complete lifecycle:
+### Stage 3 — Working Context and the first complete vertical slice
+
+Build a bounded Working Context from the current authoritative Investigation State, relevant Action History, and retrieved EvidenceRecords.
+
+Prove the complete feedback loop:
 
 ```text
-Question
-   |
-   v
-ActionAttempt
-   |
-   v
-Capability execution
-   |
-   v
-Observation + Evidence
-   |
-   v
-Investigation State update
-   |
-   v
-Next decision context
+Investigation + Questions
+          |
+          v
+     Working Context
+          |
+          v
+  Agent Decision Record
+          |
+          v
+   Capability Execution
+          |
+          v
+  Execution Attempt Record
+          |
+          v
+ Observation + Evidence
+          |
+          v
+ Validated Investigation Update
+          |
+          v
+ Updated Working Context
+          |
+          v
+    Next Decision
 ```
 
-The first implementation should prove that a previous attempt changes the next decision context in a structured and testable way.
+The first vertical slice is complete when a previous attempt and its result demonstrably change the structured context available to the next decision. Implement against one execution path first, then verify equivalent behavior in the other path.
 
-### Stage 4 — Control and critic integration
+### Stage 4 — Runtime, critic, and deterministic control integration
 
-- Replace text-only retry eligibility with structured outcome information.
-- Preserve duplicate-action protection.
-- Add decision-budget enforcement.
-- Record critic advice disposition.
-- Correct graph response accounting.
-- Test standalone and graph consistency.
+As the core loop becomes operational:
 
-### Stage 5 — Investigation-level verification
+- Identify and use the appropriate shared boundaries for standalone and graph execution.
+- Ensure both execution paths produce equivalent investigation and history semantics.
+- Review whether the Agentic Loop's specialized Evidence-retention path should remain specialized or align with the shared result-processing pipeline.
+- Preserve the invariant that index projection happens only after authoritative EvidenceRecord persistence.
+- Replace text-only retry eligibility with structured outcome information where appropriate.
+- Preserve duplicate-action protection and add deterministic decision-budget enforcement.
+- Record critic advice disposition and correct graph response accounting.
 
-Test cases should establish that:
+Automatic internal retry representation remains deferred until a concrete capability/runtime path requires it.
+
+### Stage 5 — Investigation-level verification and hardening
+
+Add broader tests as the corresponding behavior is implemented. Tests should establish that:
 
 - an incomplete search does not establish absence;
 - a failed attempt remains available to the next decision;
 - an identical blocked request does not repeatedly execute;
-- a justified retry can be distinguished from an unchanged repetition;
+- an Agent-selected retry is distinguishable from unchanged repetition;
 - critic advice can be traced to its disposition and subsequent action;
-- evidence can be linked to the question it supports;
+- evidence can be linked to the question(s) and finding(s) it supports;
+- finding status changes are evidence-grounded and auditable;
 - execution termination is not automatically interpreted as objective verification;
-- the decision budget is enforced independently of LLM behavior.
+- decision budgets are enforced independently of LLM behavior;
+- standalone and graph execution preserve the same memory contracts.
 
----
+Implementation and design are considered complete only when the behavior is covered by tests and the report reflects the actual code state. No stage should be treated as complete merely because its conceptual design has been discussed.
 
 ## 15. Open Design Questions and Their Implementation Timing
 
-The following questions remain open, but they do not all need to be resolved before the first implementation slice. Their timing is governed by the staged plan and explicit implementation start gate in Section 14.
+Design and implementation proceed iteratively. The questions below are not a gate that must be closed in full before implementation. Resolve each question when the next implementation slice requires it, and update the code, tests, and this report together.
 
-**Core-contract questions — resolve before the first vertical slice:**
+**Investigation State questions:**
 
-1. What is the minimum Investigation State contract for separate Questions and Findings, their independent status/lifecycle, uncertainty/completeness, explicit finding-to-question links, and supporting EvidenceRecord references?
-2. Which question/progress updates may be proposed by the LLM, and what validation or deterministic rules are required before those updates become authoritative?
-3. Which decision and execution metadata must Action History persist directly, and which existing execution/observation/artifact records can it reference?
-4. What is the minimum Working Context contract required to give the next decision a bounded and trustworthy view of investigation progress, Action History, and relevant evidence?
+1. What are the concrete Question and Finding fields, status vocabularies, and validation rules?
+2. What is the complete Finding status transition contract, including whether and how `SUPERSEDED` and `RETRACTED` can be reinstated?
+3. How are uncertainty, completeness, confidence, and supporting EvidenceRecord references represented without confusing a Finding with its source evidence?
+4. Which question/finding updates may be proposed by the LLM, and what validation is required before they become authoritative?
 
-**Runtime integration questions — resolve before or during the first vertical slice, as required by the integration path:**
+**Action History questions:**
 
-5. What is the shared execution/result-processing boundary that can keep standalone and graph execution behavior consistent?
-6. What is the authoritative lifecycle for EvidenceRecord persistence and index projection, and does the Agentic Loop's specialized Evidence-retention path remain appropriate?
-7. Where should the first version of Investigation State and Action History live during an invocation, and what persistence is required by the current one-shot lifecycle?
+5. Which decision and execution metadata must be stored directly, and which existing execution/observation/artifact records should be referenced?
+6. How are critic advice disposition and finding status changes represented and linked to decisions?
 
-**Later-stage questions — do not block the first vertical slice unless implementation reveals a dependency:**
+**Working Context and runtime questions:**
 
-8. Should critic advice disposition be represented within the main-agent decision record or as a separate linked record?
-9. How should Investigation State be recovered across process restarts or future resumable invocations?
-10. What is the appropriate relationship between the runtime decision budget and user-visible partial completion?
-11. What additional deterministic retry, decision-budget, and critic controls should be integrated after the basic continuity loop is working?
+7. What is the bounded Working Context contract for the next Agent decision?
+8. Which shared execution/result-processing boundary keeps standalone and graph behavior consistent?
+9. Where should Investigation State and Action History live during the current one-shot invocation, and what persistence is actually required?
+10. Should the Agentic Loop's specialized Evidence-retention path remain specialized or align with the shared result-processing pipeline?
 
-These questions should be answered at the point their contracts are needed. The implementation start gate in Section 14, rather than the existence of a completely closed question list, determines when Stage 3 begins.
+**Later hardening questions:**
 
+11. How should Investigation State be recovered across process restarts or future resumable invocations?
+12. What is the relationship between deterministic decision budgets and user-visible partial completion?
+13. What additional retry and critic controls are needed after the basic continuity loop works?
+
+These questions are intentionally resolved incrementally. A question blocks only the slice whose correctness depends on it; unrelated open questions must not delay implementation.
 ### 15.1 Discussion 1: Investigation-State-Oriented vs. History-Oriented Memory
 
 The first design discussion examined two possible foundations for the Agentic Loop's memory architecture.
@@ -1417,6 +1438,36 @@ The initial Finding status vocabulary is `PROPOSED`, `TENTATIVE`, `SUPPORTED`, `
 
 The complete allowed transition matrix, transition validation rules, and precise semantics for context-specific supersession remain to be specified in the detailed contract. This decision establishes the vocabulary and intended meanings without prematurely defining every transition.
 
+
+### 15.12 Discussion 5 follow-up: Reversible Finding Status
+
+A follow-up discussion considered whether a finding's current status may change in both directions as evidence is added, challenged, or re-evaluated.
+
+**Decision: Adopt Option A — finding status is allowed to change as the current evidence assessment changes.**
+
+Finding statuses such as `SUPPORTED` and `CONTESTED` describe the current standing of a conclusion, not an irreversible chronological stage. For example:
+
+1. A finding is `SUPPORTED` because the available evidence supports it and no unresolved contradiction is known.
+2. New, credible conflicting evidence appears, so the finding becomes `CONTESTED`.
+3. Further investigation resolves the apparent conflict in favour of the original conclusion. The same finding may return to `SUPPORTED`, provided the current evidence justifies that assessment.
+
+**Status-change principles:**
+
+- A status change must be based on a change in, or re-evaluation of, the available supporting and contradicting information. It must not be an arbitrary label change.
+- The current Finding record exposes its current status.
+- Earlier status changes must remain traceable through Action History or an explicitly linked status-change event; changing the current status must not erase the fact that the finding was previously contested or supported.
+- The finding retains its question links and EvidenceRecord references as its status changes. Those links may be supplemented or corrected through explicit updates.
+- Reassessment of a finding's status does not itself resolve or reopen its related question; question progress is assessed independently.
+- This decision confirms that statuses such as `SUPPORTED` and `CONTESTED` can move in either direction when justified by the evidence.
+
+**Not decided by this agreement:**
+
+This decision does not yet establish whether `SUPERSEDED` and `RETRACTED` may transition back to another status, or under what conditions. Their recovery/reinstatement semantics remain open and should be addressed when the full transition contract is designed.
+
+**Decision status: AGREED.**
+
+Finding status is a revisable assessment of the current evidence. In particular, a finding may move from `SUPPORTED` to `CONTESTED` and later return to `SUPPORTED` when the conflict is resolved. Every transition must remain auditable. The transition semantics of `SUPERSEDED` and `RETRACTED` remain open.
+
 ---
 
 ## 16. Final Conclusion
@@ -1607,9 +1658,10 @@ This amendment records the subsequent architectural discussion and supersedes th
 - Action History, Knowledge/Evidence, and Working Context are identified as additional logical responsibilities to design alongside Investigation State.
 - The existing Prototype 3 Evidence Store and Retrieval responsibilities remain; ownership must not be duplicated.
 - The four-part decomposition is conceptual and requires detailed contract design.
-- No implementation changes have been made as part of these design discussions.
-- Implementation is intended to begin after the minimum contracts and runtime integration points described in Section 14 are established; it does not require resolving every low-level edge case in advance.
-- Automatic internal retry representation is explicitly deferred and is not a blocker for the first vertical implementation slice.
+- Design and implementation are to proceed together in incremental, testable slices; the project must not wait for every architectural detail to be settled before coding.
+- Each slice requires an agreed minimal contract, source-grounded implementation, focused tests, and a report update.
+- No source-code implementation has been performed as part of this report-only amendment.
+- Automatic internal retry representation is explicitly deferred until a concrete implementation case requires it.
 
 **Unchanged constraints:**
 - The existing R1.3-C gate remains unchanged and in progress as previously recorded.

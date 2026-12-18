@@ -1501,6 +1501,24 @@ The same principle applies to a `RETRACTED` finding: a later reassessment create
 
 For an individual Finding record, `SUPERSEDED` and `RETRACTED` are terminal statuses. A later recovery, correction, or re-establishment is represented by a new Finding linked to the earlier record, not by changing the earlier record's status.
 
+
+### 15.14 Implementation Readiness Checkpoint
+
+The design discussions have established the main conceptual boundaries for Investigation State and Action History. Under the agreed iterative design-and-implementation method, the remaining open questions are not a requirement to finish the architecture before coding.
+
+**Minimum work before the first Investigation State code slice:**
+
+1. Agree on the initial Question status vocabulary and what each status means.
+2. Agree on the minimum fields and identifiers for Investigation, Question, and Finding, including explicit Question-to-Finding links and Finding-to-EvidenceRecord references.
+
+The existing decisions already establish the primary objective, dynamic question set, separate Finding entity, Finding status vocabulary, terminal handling for `SUPERSEDED` and `RETRACTED`, and EvidenceStore ownership. These are sufficient architectural constraints for shaping the first domain-model slice.
+
+**Implementation sequence:**
+
+Immediately after the two minimum items above are settled, begin the first code slice: introduce the dedicated Investigation/Question/Finding domain models and focused validation tests. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
+
+This checkpoint is a sequencing agreement, not a claim that implementation has already begun. Source-code changes and tests must be recorded separately from report-only design amendments.
+
 ---
 
 ## 16. Final Conclusion

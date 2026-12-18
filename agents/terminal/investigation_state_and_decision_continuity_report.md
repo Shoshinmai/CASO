@@ -1508,13 +1508,14 @@ The design discussions have established the main conceptual boundaries for Inves
 
 **Minimum work before the first Investigation State code slice:**
 
-1. Agree on the minimum fields and identifiers for Investigation, Question, and Finding, including explicit Question-to-Finding links and Finding-to-EvidenceRecord references.
+1. Agree on the remaining minimum Question and Finding fields and relationship identifiers, including how Findings link to Questions and EvidenceRecords.
+2. Confirm the minimum Investigation fields beyond the identity/objective/collections already agreed.
 
-The initial Question status vocabulary is now agreed in Section 15.15. The existing decisions also establish the primary objective, dynamic question set, separate Finding entity, Finding status vocabulary, terminal handling for `SUPERSEDED` and `RETRACTED`, and EvidenceStore ownership. These are sufficient architectural constraints for shaping the first domain-model slice.
+The initial Question status vocabulary is recorded in Section 15.15. The Investigation identity and conversation-scope contract is recorded in Section 15.16. The other existing decisions establish the dynamic question set, separate Finding entity, Finding status vocabulary, terminal handling for `SUPERSEDED` and `RETRACTED`, and EvidenceStore ownership.
 
 **Implementation sequence:**
 
-Once the minimum fields, identifiers, and relationship rules are agreed, begin the first code slice: introduce the dedicated Investigation/Question/Finding domain models and focused validation tests. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
+Once the remaining minimum fields and relationship rules are agreed, begin the first code slice: introduce the dedicated Investigation/Question/Finding domain models and focused validation tests. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
 
 This checkpoint is a sequencing agreement, not a claim that implementation has already begun. Source-code changes and tests must be recorded separately from report-only design amendments.
 
@@ -1546,6 +1547,49 @@ The precise transition validation rules and criteria for deciding when a questio
 **Decision status: AGREED.**
 
 The initial Question status vocabulary is `OPEN`, `IN_PROGRESS`, `PARTIALLY_RESOLVED`, `RESOLVED`, and `BLOCKED`. Finding uncertainty is represented at the Finding level rather than by adding an `UNCERTAIN` Question status.
+
+
+### 15.16 Discussion 5 follow-up: Investigation Identity and Conversation Scope
+
+A follow-up discussion established how an Investigation is identified and how it relates to the conversation thread and Agentic Loop invocation.
+
+**Decision: Give every Investigation its own unique identifier, distinct from the conversation `thread_id`. Create one Investigation for each Agentic Loop invocation.**
+
+The accepted conceptual fields at this level are:
+
+- `investigation_id`: A unique identifier for this investigation. The proposed identifier format is UUID.
+- `thread_id`: The existing conversation thread identifier. It associates the investigation with its conversation but does not identify the investigation itself.
+- `objective`: The original goal supplied for this Agentic Loop invocation.
+- `questions`: The set of Question records belonging to this investigation. The set is dynamically extensible as relevant information needs are discovered.
+- `findings`: The set of Finding records belonging to this investigation. Each Finding must explicitly reference at least one relevant Question and supporting EvidenceRecord references where available.
+
+The exact field types, identifier-generation implementation, timestamp fields, lifecycle metadata, and whether the collections are stored inline or represented through references remain part of the minimum model-contract discussion.
+
+**Example:**
+
+```text
+Conversation thread: thread-123
+    |
+    +-- Investigation A: UUID-A
+    |      Objective: Investigate database connectivity
+    |
+    +-- Investigation B: UUID-B
+           Objective: Investigate application startup
+```
+
+Both investigations may belong to the same conversation thread while remaining separate investigative lifecycles with independent questions, findings, and decision histories.
+
+**Ownership and scope principles:**
+
+1. `thread_id` identifies the conversation scope; `investigation_id` identifies one investigation within that conversation.
+2. One Agentic Loop invocation creates and owns one Investigation under the current architecture.
+3. A later invocation in the same thread creates a new Investigation rather than implicitly reusing the previous investigation.
+4. EvidenceStore's existing thread-scoped ownership is not changed by this decision. Investigation-specific evidence relationships must be represented through explicit references; the EvidenceStore does not become the owner of Investigation State.
+5. This decision does not introduce cross-invocation investigation resumption or continuation, which remains outside the currently supported lifecycle.
+
+**Decision status: AGREED.**
+
+Each invocation has one Investigation with a UUID-style unique `investigation_id`, linked to the conversation by the existing `thread_id`. The Investigation retains its original objective and owns its dynamically extensible Question and Finding collections.
 
 ---
 

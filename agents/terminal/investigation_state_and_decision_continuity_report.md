@@ -1508,14 +1508,23 @@ The design discussions have established the main conceptual boundaries for Inves
 
 **Minimum work before the first Investigation State code slice:**
 
-1. Agree on the remaining minimum Question and Finding fields and relationship identifiers, including how Findings link to Questions and EvidenceRecords.
-2. Confirm the minimum Investigation fields beyond the identity/objective/collections already agreed.
+1. Agree on the remaining minimum fields and relationship rules for Investigation, Question, and Finding, including how Findings link to Questions, EvidenceRecords, and earlier Findings when superseding or revisiting a conclusion.
 
-The initial Question status vocabulary is recorded in Section 15.15. The Investigation identity and conversation-scope contract is recorded in Section 15.16. The other existing decisions establish the dynamic question set, separate Finding entity, Finding status vocabulary, terminal handling for `SUPERSEDED` and `RETRACTED`, and EvidenceStore ownership.
+The following are already agreed and will be treated as implementation constraints:
 
-**Implementation sequence:**
+- One Investigation per Agentic Loop invocation, uniquely identified by a UUID and associated with the existing `thread_id`.
+- The Investigation has one original objective and dynamically extensible Question and Finding collections.
+- Questions and Findings are separate entities with UUID identifiers.
+- The initial Question and Finding status vocabularies are established.
+- Every Finding must explicitly link to at least one Question and may link to multiple Questions.
+- Findings reference existing EvidenceRecord identifiers; EvidenceStore remains the authoritative evidence owner.
+- `SUPERSEDED` and `RETRACTED` are terminal for an individual Finding; a later conclusion is represented by a new linked Finding.
 
-Once the remaining minimum fields and relationship rules are agreed, begin the first code slice: introduce the dedicated Investigation/Question/Finding domain models and focused validation tests. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
+**Proposed first implementation slice (scope only; not yet started):**
+
+Create the dedicated Investigation, Question, and Finding domain models in the Agentic Loop domain layer, together with focused model-validation tests. This slice is limited to the domain representation and its internal relationships. It does not yet wire the models into `TerminalState`, the standalone runner, graph nodes, prompts, persistence, or Working Context.
+
+Once the remaining minimum field and relationship rules are agreed, implement this slice. The runtime integration will follow in a separate vertical slice so that the domain model can be reviewed and tested independently first. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
 
 This checkpoint is a sequencing agreement, not a claim that implementation has already begun. Source-code changes and tests must be recorded separately from report-only design amendments.
 
@@ -1590,6 +1599,41 @@ Both investigations may belong to the same conversation thread while remaining s
 **Decision status: AGREED.**
 
 Each invocation has one Investigation with a UUID-style unique `investigation_id`, linked to the conversation by the existing `thread_id`. The Investigation retains its original objective and owns its dynamically extensible Question and Finding collections.
+
+
+### 15.17 Discussion 5 follow-up: Question and Finding Identifiers
+
+A follow-up discussion established the identifier strategy for Investigation, Question, and Finding entities.
+
+**Decision: Use UUID identifiers for all three entity types.**
+
+- Every Investigation has a unique `investigation_id`.
+- Every Question has a unique `question_id`.
+- Every Finding has a unique `finding_id`.
+
+These identifiers are independent of the conversation `thread_id`, evidence identifiers, and sequence numbers used by existing execution records.
+
+**Relationship example:**
+
+```text
+Investigation: UUID-A
+
+Questions:
+    Q1: UUID-B
+    Q2: UUID-C
+
+Findings:
+    F1: UUID-D -> Q1
+    F2: UUID-E -> Q1, Q2
+```
+
+Stable identifiers allow findings to link explicitly to one or more questions and allow later findings to refer to earlier findings without relying on mutable text or list positions.
+
+The current EvidenceRecord model uses its own `evidence_id` contract. Investigation Findings will reference those existing EvidenceRecord identifiers rather than introducing a new identifier system for evidence.
+
+**Decision status: AGREED.**
+
+Investigation, Question, and Finding identifiers will use UUIDs. The exact UUID representation and generation mechanism will be set in the domain-model implementation, consistently with existing repository conventions.
 
 ---
 

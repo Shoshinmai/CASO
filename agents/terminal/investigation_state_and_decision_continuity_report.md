@@ -837,7 +837,7 @@ Define the minimum contracts needed to build and verify one complete investigati
 
 - Define Investigation State ownership and the one-investigation-per-invocation lifecycle.
 - Define Questions and Findings as separate concepts, including separate question and finding status contracts, and make the finding-to-question relationship explicit (each finding links to at least one question; a finding may support multiple questions).
-- Define finding lifecycle transitions so earlier conclusions can be challenged or superseded without silently rewriting history.
+- Use the agreed Finding status vocabulary (`PROPOSED`, `TENTATIVE`, `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, `RETRACTED`) and define the allowed transitions and their validation rules so earlier conclusions can be challenged or superseded without silently rewriting history.
 - Define how uncertainty, completeness, and supporting EvidenceRecord references are represented for findings.
 - Define the Action History decision/attempt contract established in Sections 15.4–15.7.
 - Define how proposed question and progress updates are validated before becoming authoritative Investigation State.
@@ -1375,6 +1375,47 @@ The example is intended to show the distinction between a finding's lifecycle an
 Each Finding will have an explicit lifecycle status, independent of the status of its related Question(s). Earlier findings are preserved when the Agent's understanding changes; their status and links make their current standing inspectable.
 
 The authoritative finding-status vocabulary, allowed transitions, rules for challenging or superseding findings, and relationship to confidence and evidence sufficiency remain open design work.
+
+
+### 15.11 Discussion 5 follow-up: Finding Status Vocabulary
+
+A follow-up discussion established the initial lifecycle status vocabulary for Findings.
+
+**Decision: Adopt the following six Finding statuses.**
+
+| Status | Meaning |
+|---|---|
+| `PROPOSED` | The Agent has identified a possible finding, but it has not yet been adequately evaluated. |
+| `TENTATIVE` | Some supporting information exists, but material uncertainty remains. |
+| `SUPPORTED` | The available evidence supports the finding, and no unresolved contradiction is currently known. This does not mean the conclusion has been proven absolutely. |
+| `CONTESTED` | Conflicting evidence or a credible challenge to the finding exists. |
+| `SUPERSEDED` | A newer finding has replaced this finding as the current understanding for the relevant question or context. |
+| `RETRACTED` | The finding has been determined to be incorrect or unsupported and has been withdrawn. |
+
+**Illustrative lifecycle:**
+
+1. The Agent identifies a possible conclusion that the database port is `5433`; it records the finding as `PROPOSED`.
+2. It locates configuration material that supports the value, but has not yet established whether that configuration is effective; the finding becomes `TENTATIVE`.
+3. After examining the relevant configuration behavior, the available evidence supports the conclusion and no unresolved contradiction is known; the finding becomes `SUPPORTED`.
+4. The Agent later discovers an overriding configuration source. The earlier finding is no longer the current effective-configuration conclusion and becomes `SUPERSEDED`; a new finding records the updated understanding.
+5. If a finding is instead determined to be false or unsupported and should no longer be retained as a valid conclusion, it becomes `RETRACTED`.
+
+A credible conflicting source may cause a currently supported finding to become `CONTESTED` while the conflict is investigated. The statuses describe the standing of an individual finding; they do not directly determine whether its related question is resolved.
+
+**Status semantics and safeguards:**
+
+- `SUPPORTED` is an evidence-relative assessment, not a claim of absolute certainty.
+- `CONTESTED` indicates an unresolved challenge or conflict; it should not be used merely because uncertainty exists in the abstract.
+- `SUPERSEDED` means another finding has taken its place as the current understanding in a relevant context. It does not necessarily mean the earlier statement was false; it may have been locally accurate but incomplete or no longer applicable.
+- `RETRACTED` is appropriate when the finding itself has been withdrawn as incorrect or unsupported, rather than simply replaced by a more specific or contextually current finding.
+- A finding's status remains independent of the status of the question(s) it addresses.
+- Status changes must be traceable through Action History and must not erase the finding's earlier status or supporting references.
+
+**Decision status: AGREED.**
+
+The initial Finding status vocabulary is `PROPOSED`, `TENTATIVE`, `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, and `RETRACTED`. The meanings above are accepted as the design-level definitions.
+
+The complete allowed transition matrix, transition validation rules, and precise semantics for context-specific supersession remain to be specified in the detailed contract. This decision establishes the vocabulary and intended meanings without prematurely defining every transition.
 
 ---
 

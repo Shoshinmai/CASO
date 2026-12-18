@@ -851,7 +851,7 @@ Begin with the Investigation State concepts already agreed:
 - Every Finding links explicitly to at least one Question; a Finding may be linked to multiple relevant Questions, and a Question may have multiple Findings.
 - Findings have their own status, independent of Question status.
 - The initial Finding status vocabulary is `PROPOSED`, `TENTATIVE`, `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, and `RETRACTED`.
-- Finding status is revisable as evidence changes. At minimum, `SUPPORTED` and `CONTESTED` can move in either direction when justified. The transition semantics of `SUPERSEDED` and `RETRACTED` remain open.
+- Finding status is revisable as evidence changes. At minimum, `SUPPORTED` and `CONTESTED` can move in either direction when justified. `SUPERSEDED` and `RETRACTED` are terminal for an individual Finding record; a later recovery or re-establishment is represented by a new Finding linked to the earlier one.
 - EvidenceStore remains authoritative for source-grounded EvidenceRecords; Findings link to evidence rather than duplicating it.
 
 For each concept, define only the fields, validation rules, and persistence requirements needed by the next working slice. Implement and test it before expanding the contract.
@@ -943,7 +943,7 @@ Design and implementation proceed iteratively. The questions below are not a gat
 **Investigation State questions:**
 
 1. What are the concrete Question and Finding fields, status vocabularies, and validation rules?
-2. What is the complete Finding status transition contract, including whether and how `SUPERSEDED` and `RETRACTED` can be reinstated?
+2. What is the complete Finding status transition matrix and validation contract, including how a new Finding links to an earlier `SUPERSEDED` or `RETRACTED` Finding when a conclusion is revisited?
 3. How are uncertainty, completeness, confidence, and supporting EvidenceRecord references represented without confusing a Finding with its source evidence?
 4. Which question/finding updates may be proposed by the LLM, and what validation is required before they become authoritative?
 
@@ -1467,6 +1467,39 @@ This decision does not yet establish whether `SUPERSEDED` and `RETRACTED` may tr
 **Decision status: AGREED.**
 
 Finding status is a revisable assessment of the current evidence. In particular, a finding may move from `SUPPORTED` to `CONTESTED` and later return to `SUPPORTED` when the conflict is resolved. Every transition must remain auditable. The transition semantics of `SUPERSEDED` and `RETRACTED` remain open.
+
+
+### 15.13 Discussion 5 follow-up: SUPERSEDED and RETRACTED Finding Records
+
+A follow-up discussion considered whether a Finding that becomes `SUPERSEDED` or `RETRACTED` may later be moved back to an active status, or whether the historical record should remain unchanged and a new Finding should represent the later understanding.
+
+**Decision: Adopt Option A — preserve the original terminal status and create a new linked Finding when the understanding is later recovered or revised.**
+
+Under this decision:
+
+- A Finding that becomes `SUPERSEDED` remains `SUPERSEDED`. It is not changed back to `SUPPORTED` or another active status.
+- A Finding that becomes `RETRACTED` remains `RETRACTED`. It is not reactivated if later information appears to support a similar conclusion.
+- If later information establishes a conclusion that resembles or recovers an earlier superseded/retracted conclusion, the Agent creates a new Finding.
+- The new Finding must explicitly link to the earlier Finding and preserve the relationship that explains why the conclusion is being revisited, corrected, or re-established.
+- The new Finding receives its own status based on the current supporting and contradicting evidence.
+- The earlier Finding, its status history, question links, and EvidenceRecord references remain preserved.
+
+**Rationale:**
+
+`SUPERSEDED` and `RETRACTED` record a historical disposition of a particular Finding record. Reopening that same record would blur the distinction between what was concluded at the earlier point in the investigation and what is understood now. A new linked Finding preserves both the historical record and the later conclusion.
+
+**Illustrative example:**
+
+1. F1 states that the effective database port is `5433`.
+2. New information shows that another configuration overrides it, so F1 becomes `SUPERSEDED`.
+3. Later, the Agent discovers that the override applies only to development and not production.
+4. The Agent creates F2 to represent the production-specific conclusion and links F2 to F1, explaining why the earlier conclusion is being revisited. F1 remains `SUPERSEDED`; F2 receives its own evidence-based status.
+
+The same principle applies to a `RETRACTED` finding: a later reassessment creates a new linked Finding rather than reversing the old record's retraction.
+
+**Decision status: AGREED.**
+
+For an individual Finding record, `SUPERSEDED` and `RETRACTED` are terminal statuses. A later recovery, correction, or re-establishment is represented by a new Finding linked to the earlier record, not by changing the earlier record's status.
 
 ---
 

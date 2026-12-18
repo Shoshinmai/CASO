@@ -836,7 +836,8 @@ A staged approach is safer.
 Define the minimum contracts needed to build and verify one complete investigation loop:
 
 - Define Investigation State ownership and the one-investigation-per-invocation lifecycle.
-- Define the minimum question and finding concepts, including the question status vocabulary and how uncertainty, completeness, and supporting EvidenceRecords are represented.
+- Define Questions and Findings as separate concepts, including their statuses, and make the finding-to-question relationship explicit (each finding links to at least one question; a finding may support multiple questions).
+- Define how uncertainty, completeness, and supporting EvidenceRecord references are represented for findings.
 - Define the Action History decision/attempt contract established in Sections 15.4–15.7.
 - Define how proposed question and progress updates are validated before becoming authoritative Investigation State.
 - Define the minimum Working Context projection required by the next Agent decision.
@@ -923,7 +924,7 @@ The following questions remain open, but they do not all need to be resolved bef
 
 **Core-contract questions — resolve before the first vertical slice:**
 
-1. What is the minimum Investigation State contract for questions, findings, status, uncertainty, completeness, and supporting EvidenceRecord references?
+1. What is the minimum Investigation State contract for separate Questions and Findings, their status/uncertainty/completeness, explicit finding-to-question links, and supporting EvidenceRecord references?
 2. Which question/progress updates may be proposed by the LLM, and what validation or deterministic rules are required before those updates become authoritative?
 3. Which decision and execution metadata must Action History persist directly, and which existing execution/observation/artifact records can it reference?
 4. What is the minimum Working Context contract required to give the next decision a bounded and trustworthy view of investigation progress, Action History, and relevant evidence?
@@ -1264,6 +1265,73 @@ The conceptual Action History contract already distinguishes Agent-selected deci
 When a concrete capability or runtime path uses automatic retries, its representation can be decided at that point without reopening the agreed principles for Agent-selected decisions and pre-execution blocks.
 
 **Status: DEFERRED — not an implementation entry requirement.**
+
+
+### 15.9 Discussion 5: Separate Questions and Findings
+
+The next Investigation State design discussion considered whether findings should be stored inside the questions they answer or represented as separate entities linked to questions.
+
+**Option A — Findings embedded in questions:** Each question owns its accumulated findings. This is straightforward, but makes it harder to represent a finding that is relevant to more than one question without duplicating it.
+
+**Option B — Questions and findings as separate entities:** Questions represent the information needs the investigation is trying to resolve. Findings represent the current interpreted understanding or conclusions reached while addressing those needs. Findings are explicitly linked to the questions they help answer.
+
+**Decision: Adopt Option B — Questions and Findings are separate conceptual entities within Investigation State.**
+
+The separation reflects two distinct concepts:
+
+- A **Question** represents an information need: something the Agent needs to establish to make progress toward the investigation's primary objective.
+- A **Finding** represents something the Agent currently understands, has inferred, or has established in response to one or more investigation questions.
+
+**Question-to-finding relationship:**
+
+1. Every finding must be explicitly linked to at least one question that it helps answer. An unlinked finding must not be treated as investigation progress.
+2. A question may have multiple associated findings as the Agent accumulates information.
+3. A finding may be relevant to more than one question. The relationship should therefore allow a finding to be linked to multiple questions where justified, rather than requiring duplicate copies of the same finding.
+4. The association must be explicit and inspectable; it must not depend only on the finding's wording or on an LLM reconstructing the relationship later.
+5. A finding's question links explain its investigative relevance. They do not replace links to the source EvidenceRecords that support it.
+
+**Example:**
+
+Investigation objective:
+
+> Determine why the application cannot connect to its database.
+
+Questions:
+
+- Q1: Why is database connectivity failing?
+- Q2: Are all required application environment variables configured?
+
+Findings:
+
+- F1: The database host is reachable. Linked to Q1.
+- F2: The configured database port is incorrect. Linked to Q1.
+- F3: The database password environment variable is missing. Linked to Q1 and Q2.
+
+F3 is represented once and linked to both relevant questions. Its supporting source material remains in EvidenceStore and is referenced by the finding; the finding does not become a duplicate evidence store.
+
+**Finding and Evidence distinction:**
+
+A finding is not itself an EvidenceRecord.
+
+For example:
+
+- **EvidenceRecord:** The configuration file contains `DB_PORT=5433`.
+- **Finding:** The application is configured to use port `5433`, while the database service is expected to listen on `5432`.
+
+The EvidenceRecord preserves source-grounded material and provenance. The finding captures the Agent's current interpretation of that material in the context of an investigation question. A finding should be traceable to its supporting EvidenceRecords, and its confidence or uncertainty must not exceed what its support justifies. The exact support and confidence contract remains to be designed.
+
+**Ownership boundaries:**
+
+- Investigation State owns the current questions and findings, including their status and explicit relationships.
+- Action History preserves the decisions and attempts that produced, changed, challenged, or superseded a finding.
+- EvidenceStore remains authoritative for source-grounded EvidenceRecords and their provenance.
+- Working Context presents the relevant questions, findings, and evidence references as a bounded decision-specific projection.
+
+**Decision status: AGREED.**
+
+Questions and Findings are separate conceptual entities within Investigation State. Every finding must link explicitly to at least one question it helps answer. A finding may be linked to multiple relevant questions, and a question may have multiple findings. Evidence remains separately owned by EvidenceStore.
+
+The concrete data model, finding status vocabulary, support requirements, confidence representation, and rules for revising or superseding findings remain open design work.
 
 ---
 

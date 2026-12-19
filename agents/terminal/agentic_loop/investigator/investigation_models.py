@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+from enum import StrEnum
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def _normalize_uuid(value: object) -> str:
+    """Return a canonical UUID string or raise a validation-friendly error."""
+    try:
+        return str(UUID(str(value)))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("Value must be a valid UUID.") from exc
+
+
+class InvestigationStatus(StrEnum):
+    """Overall lifecycle state of one Agentic Loop investigation."""
+
+    ACTIVE = "ACTIVE"
+    COMPLETED = "COMPLETED"
+    BLOCKED = "BLOCKED"
+    FAILED = "FAILED"
+
+
+class QuestionStatus(StrEnum):
+    """Progress state of one investigation question."""
+
+    OPEN = "OPEN"
+    IN_PROGRESS = "IN_PROGRESS"
+    PARTIALLY_RESOLVED = "PARTIALLY_RESOLVED"
+    RESOLVED = "RESOLVED"
+    BLOCKED = "BLOCKED"
+
+
+class FindingStatus(StrEnum):
+    """Current standing of one interpreted investigation finding."""
+
+    PROPOSED = "PROPOSED"
+    TENTATIVE = "TENTATIVE"
+    SUPPORTED = "SUPPORTED"
+    CONTESTED = "CONTESTED"
+    SUPERSEDED = "SUPERSEDED"
+    RETRACTED = "RETRACTED"
+
+
+class InvestigationQuestion(BaseModel):
+    """An information need that contributes to an investigation objective."""
+
+    question_id: str = Field(default_factory=lambda: str(uuid4()))
+    content: str = Field(min_length=1)
+    status: QuestionStatus = Field(default=QuestionStatus.OPEN)
+
+    @field_validator("question_id", mode="before")
+    @classmethod
+    def validate_question_id(cls, value: object) -> str:
+        return _normalize_uuid(value)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Question content must not be blank.")
+        return value
+
+
+class InvestigationFinding(BaseModel):
+    """An interpreted conclusion linked to questions and source evidence."""
+
+    finding_id: str = Field(default_factory=lambda: str(uuid4()))
+    content: str = Field(min_length=1)
+    status: FindingStatus = Field(default=FindingStatus.PROPOSED)
+    question_ids: list[str] = Field(min_length=1)
+    evidence_ids: list[str] = Field(default_factory=list)
+    related_finding_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("finding_id", mode="before")
+    @classmethod
+    def validate_finding_id(cls, value: object) -> str:
+        return _normalize_uuid(value)
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Finding content must not be blank.")
+        return value
+
+    @field_validator("question_ids", "related_finding_ids", mode="before")
+    @classmethod
+    def validate_uuid_references(cls, values: list[object]) -> list[str]:
+        normalized = [_normalize_uuid(value) for value in values]
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("UUID reference lists must not contain duplicates.")
+        return normalized
+
+    @field_validator("evidence_ids")
+    @classmethod
+    def validate_evidence_references(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value for value in normalized):
+            raise ValueError("Evidence IDs must not be blank.")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Evidence IDs must not contain duplicates.")
+        return normalized
+
+
+class Investigation(BaseModel):
+    """Aggregate owning the questions and findings for one loop invocation."""
+
+    investigation_id: str = Field(default_factory=lambda: str(uuid4()))
+    thread_id: str = Field(min_length=1)
+    objective: str = Field(min_length=1)
+    status: InvestigationStatus = Field(default=InvestigationStatus.ACTIVE)
+    questions: list[InvestigationQuestion] = Field(min_length=1)
+    findings: list[InvestigationFinding] = Field(default_factory=list)
+
+    @field_validator("investigation_id", mode="before")
+    @classmethod
+    def validate_investigation_id(cls, value: object) -> str:
+        return _normalize_uuid(value)
+
+    @field_validator("thread_id", "objective")
+    @classmethod
+    def validate_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Value must not be blank.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_aggregate_relationships(self) -> Investigation:
+        question_ids = [question.question_id for question in self.questions]
+        if len(question_ids) != len(set(question_ids)):
+            raise ValueError("Question IDs must be unique within an investigation.")
+
+        finding_ids = [finding.finding_id for finding in self.findings]
+        if len(finding_ids) != len(set(finding_ids)):
+            raise ValueError("Finding IDs must be unique within an investigation.")
+
+        question_id_set = set(question_ids)
+        finding_id_set = set(finding_ids)
+
+        for finding in self.findings:
+            if not set(finding.question_ids).issubset(question_id_set):
+                raise ValueError(
+                    "Each finding question_id must reference a question "
+                    "within the same investigation."
+                )
+
+            if finding.finding_id in finding.related_finding_ids:
+                raise ValueError("A finding must not reference itself.")
+
+            if not set(finding.related_finding_ids).issubset(finding_id_set):
+                raise ValueError(
+                    "Each related_finding_id must reference a finding "
+                    "within the same investigation."
+                )
+
+        return self

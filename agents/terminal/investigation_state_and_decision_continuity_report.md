@@ -847,6 +847,7 @@ If implementation reveals that a contract is incomplete, pause only the affected
 Begin with the Investigation State concepts already agreed:
 
 - One investigation per Agentic Loop invocation, with one primary objective and a dynamically extensible set of related questions.
+- Investigation has its own lifecycle status: `ACTIVE`, `COMPLETED`, `BLOCKED`, or `FAILED`.
 - Questions and Findings are separate concepts.
 - Every Finding links explicitly to at least one Question; a Finding may be linked to multiple relevant Questions, and a Question may have multiple Findings.
 - Findings have their own status, independent of Question status.
@@ -1634,6 +1635,40 @@ The current EvidenceRecord model uses its own `evidence_id` contract. Investigat
 **Decision status: AGREED.**
 
 Investigation, Question, and Finding identifiers will use UUIDs. The exact UUID representation and generation mechanism will be set in the domain-model implementation, consistently with existing repository conventions.
+
+
+### 15.18 Discussion 5 follow-up: Investigation Lifecycle Status
+
+A follow-up discussion considered whether Investigation itself should have a lifecycle status, independent of its Question and Finding statuses.
+
+**Decision: Give Investigation an explicit lifecycle status with four initial values.**
+
+| Status | Meaning |
+|---|---|
+| `ACTIVE` | The investigation is ongoing and the Agent can continue working toward its primary objective. |
+| `COMPLETED` | The primary objective has been sufficiently satisfied for the purposes of the investigation. |
+| `BLOCKED` | Progress cannot currently continue because of an unresolved dependency, missing input, permission boundary, unavailable resource, or other limitation. |
+| `FAILED` | The investigation could not continue because of an unrecoverable execution or processing failure. |
+
+**Investigation status is independent of Question and Finding statuses:**
+
+- Investigation status describes the overall lifecycle condition of the investigation.
+- Question status describes progress toward resolving an individual information need.
+- Finding status describes the current standing of an individual interpreted conclusion.
+- An investigation may be `ACTIVE` while some questions are `OPEN`, `IN_PROGRESS`, or `PARTIALLY_RESOLVED`.
+- An investigation may become `BLOCKED` when a necessary question cannot currently be progressed.
+- `COMPLETED` must mean the primary objective has been sufficiently satisfied. Reaching a terminal Agentic Loop action or exhausting execution steps does not, by itself, establish completion.
+- `BLOCKED` and `FAILED` are distinct: a blocked investigation may become workable again if its dependency is removed; a failed investigation has encountered an unrecoverable failure in the current execution lifecycle.
+
+**Complex execution is explicitly deferred:**
+
+The Agentic Loop's `COMPLEX_EXECUTION` action and its handoff semantics are not part of this status decision. Do not add a `COMPLEX_EXECUTION` Investigation status or decide how that action maps to an Investigation lifecycle status now. Defer that integration question until a concrete runtime implementation requires it.
+
+The exact mapping between all Agentic Loop terminal results (including clarification and partial/inconclusive finish outcomes) and Investigation status will be finalized during runtime integration. The four lifecycle values and their meanings above are the agreed domain-level contract; they do not prescribe that mapping.
+
+**Decision status: AGREED.**
+
+Investigation has an explicit status with the initial vocabulary `ACTIVE`, `COMPLETED`, `BLOCKED`, and `FAILED`. Complex-execution handoff semantics are explicitly deferred and must not expand this initial domain-model slice.
 
 ---
 

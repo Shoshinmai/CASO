@@ -1509,9 +1509,9 @@ The design discussions have established the main conceptual boundaries for Inves
 
 **Minimum work before the first Investigation State code slice:**
 
-1. Agree on the remaining minimum Investigation fields and its relationship representation.
+The minimum Investigation, Question, and Finding fields and their internal relationship/ownership rules are now agreed in Sections 15.19–15.21. No additional conceptual design decision is required before the first domain-model implementation slice. Implementation may proceed with the contract below; any field-level details discovered during coding should be handled as implementation refinements and documented without expanding the scope unnecessarily.
 
-The minimum Question fields are agreed in Section 15.19, and the minimum Finding fields and references are agreed in Section 15.20. The following are already agreed and will be treated as implementation constraints:
+The following are agreed implementation constraints:
 
 - One Investigation per Agentic Loop invocation, uniquely identified by a UUID and associated with the existing `thread_id`.
 - The Investigation has one original objective and dynamically extensible Question and Finding collections.
@@ -1521,11 +1521,13 @@ The minimum Question fields are agreed in Section 15.19, and the minimum Finding
 - Findings reference existing EvidenceRecord identifiers; EvidenceStore remains the authoritative evidence owner.
 - `SUPERSEDED` and `RETRACTED` are terminal for an individual Finding; a later conclusion is represented by a new linked Finding.
 
-**Proposed first implementation slice (scope only; not yet started):**
+**First implementation slice (ready to begin; patch preparation only until reviewed/applied):**
 
-Create the dedicated Investigation, Question, and Finding domain models in the Agentic Loop domain layer, together with focused model-validation tests. This slice is limited to the domain representation and its internal relationships. It does not yet wire the models into `TerminalState`, the standalone runner, graph nodes, prompts, persistence, or Working Context.
+Create the dedicated Investigation, Question, and Finding domain models in the Agentic Loop domain layer, together with focused model-validation tests. This slice is limited to domain representation and its internal relationships. It does not wire the models into `TerminalState`, the standalone runner, graph nodes, prompts, persistence, or Working Context.
 
-Once the remaining minimum field and relationship rules are agreed, implement this slice. The runtime integration will follow in a separate vertical slice so that the domain model can be reviewed and tested independently first. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
+The code patch should include the agreed identifiers, status enums, required non-empty values, at-least-one initial Question rule, an initially empty Findings collection, and aggregate validation for unique identifiers and same-investigation Question/Finding references. Evidence IDs remain opaque references; no EvidenceStore lookup is performed during model construction.
+
+The runtime integration follows as a separate vertical slice so the domain model can be reviewed and tested independently first. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
 
 This checkpoint is a sequencing agreement, not a claim that implementation has already begun. Source-code changes and tests must be recorded separately from report-only design amendments.
 
@@ -1728,6 +1730,54 @@ The agreed Finding statuses are `PROPOSED`, `TENTATIVE`, `SUPPORTED`, `CONTESTED
 **Decision status: AGREED.**
 
 The minimum Finding model consists of `finding_id`, `content`, `status`, `question_ids`, and `evidence_ids`, with optional `related_finding_ids` for explicit relationships to other findings. Question and EvidenceRecord ownership remains with their respective domain/store; the Finding holds references.
+
+
+### 15.21 Discussion 5 follow-up: Minimum Investigation Fields and Initial Question Requirement
+
+A follow-up discussion established the minimum Investigation container fields and how it owns its Questions and Findings.
+
+**Decision: The Investigation has six minimum fields.**
+
+| Field | Type / contract | Purpose |
+|---|---|---|
+| `investigation_id` | UUID | Unique identity for this investigation. |
+| `thread_id` | Non-empty string | Associates the investigation with its conversation thread. |
+| `objective` | Non-empty string | Preserves the original goal supplied for this Agentic Loop invocation. |
+| `status` | `InvestigationStatus` | Represents the overall lifecycle condition of the investigation. |
+| `questions` | List[InvestigationQuestion] | Contains the questions owned by this investigation. Must contain at least one question at creation. |
+| `findings` | List[InvestigationFinding] | Contains findings owned by this investigation. May be empty when the investigation is first created. |
+
+The accepted `InvestigationStatus` values are `ACTIVE`, `COMPLETED`, `BLOCKED`, and `FAILED`, as defined in Section 15.18.
+
+**Ownership and relationship representation:**
+
+- Investigation owns its Question and Finding collections as nested domain entities.
+- At least one initial Question is required when an Investigation is created. Additional Questions may be added dynamically as relevant information needs are discovered.
+- The Finding collection may be empty at creation; Findings are created as the investigation produces interpreted information.
+- Each Finding must link to at least one Question through `question_ids`. Every referenced Question must exist within the same Investigation.
+- Every `related_finding_id` must reference another Finding within the same Investigation. A Finding must not refer to itself.
+- Question and Finding identifiers must be unique within their owning Investigation.
+- `evidence_ids` remain references to existing EvidenceRecords. The Investigation model does not own, embed, or validate the contents of EvidenceStore records; EvidenceStore remains authoritative for those records.
+- The Investigation aggregate validates relationships that can be checked within its own Question and Finding collections. It does not perform external EvidenceStore lookups as part of ordinary Pydantic model construction.
+
+**Illustrative structure:**
+
+```text
+Investigation
+    investigation_id
+    thread_id
+    objective
+    status: ACTIVE
+
+    questions: [one or more InvestigationQuestion]
+    findings: [] initially; populated as information is established
+```
+
+The concrete Pydantic representation, nested model class names, timestamp/audit metadata, mutation API, and persistence format remain implementation details. The agreed model contract is the six fields and ownership/validation rules above.
+
+**Decision status: AGREED.**
+
+Investigation contains `investigation_id`, `thread_id`, `objective`, `status`, `questions`, and `findings`. It must be created with at least one Question; its Finding collection may initially be empty. Questions and Findings are owned as nested entities, with internal references validated against the same Investigation.
 
 ---
 

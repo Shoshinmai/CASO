@@ -1505,33 +1505,19 @@ For an individual Finding record, `SUPERSEDED` and `RETRACTED` are terminal stat
 
 ### 15.14 Implementation Readiness Checkpoint
 
-The design discussions have established the main conceptual boundaries for Investigation State and Action History. Under the agreed iterative design-and-implementation method, the remaining open questions are not a requirement to finish the architecture before coding.
+The minimum Investigation, Question, and Finding fields and their internal relationship/ownership rules are agreed in Sections 15.19–15.21. No additional conceptual design decision is required before the first domain-model implementation slice.
 
-**Minimum work before the first Investigation State code slice:**
+**First implementation slice:**
 
-The minimum Investigation, Question, and Finding fields and their internal relationship/ownership rules are now agreed in Sections 15.19–15.21. No additional conceptual design decision is required before the first domain-model implementation slice. Implementation may proceed with the contract below; any field-level details discovered during coding should be handled as implementation refinements and documented without expanding the scope unnecessarily.
+The patch scope is defined in Section 15.22:
 
-The following are agreed implementation constraints:
+- Add the dedicated domain models in `agents/terminal/agentic_loop/investigation_models.py`.
+- Add focused validation tests in `agents/terminal/agentic_loop/test_investigation_models.py`.
+- Keep this slice independent of runtime wiring, persistence, prompts, Action History, and Working Context.
 
-- One Investigation per Agentic Loop invocation, uniquely identified by a UUID and associated with the existing `thread_id`.
-- The Investigation has one original objective and dynamically extensible Question and Finding collections.
-- Questions and Findings are separate entities with UUID identifiers.
-- The initial Question and Finding status vocabularies are established.
-- Every Finding must explicitly link to at least one Question and may link to multiple Questions.
-- Findings reference existing EvidenceRecord identifiers; EvidenceStore remains the authoritative evidence owner.
-- `SUPERSEDED` and `RETRACTED` are terminal for an individual Finding; a later conclusion is represented by a new linked Finding.
+After the patch is applied, run the focused tests, review any failures, and update this report with the actual implementation/test status. Runtime integration follows in a separate slice.
 
-**First implementation slice (ready to begin; patch preparation only until reviewed/applied):**
-
-Create the dedicated Investigation, Question, and Finding domain models in the Agentic Loop domain layer, together with focused model-validation tests. This slice is limited to domain representation and its internal relationships. It does not wire the models into `TerminalState`, the standalone runner, graph nodes, prompts, persistence, or Working Context.
-
-The code patch should include the agreed identifiers, status enums, required non-empty values, at-least-one initial Question rule, an initially empty Findings collection, and aggregate validation for unique identifiers and same-investigation Question/Finding references. Evidence IDs remain opaque references; no EvidenceStore lookup is performed during model construction.
-
-The runtime integration follows as a separate vertical slice so the domain model can be reviewed and tested independently first. Do not wait for the full Finding transition matrix, LLM update-authority policy, Working Context design, Action History persistence details, or all runtime integration questions. Resolve those alongside the subsequent slice that needs them.
-
-This checkpoint is a sequencing agreement, not a claim that implementation has already begun. Source-code changes and tests must be recorded separately from report-only design amendments.
-
-
+This checkpoint does not imply that source code has already been changed.
 ### 15.15 Discussion 5 follow-up: Question Status Vocabulary
 
 A follow-up discussion established the initial status vocabulary for Investigation Questions.
@@ -1778,6 +1764,47 @@ The concrete Pydantic representation, nested model class names, timestamp/audit 
 **Decision status: AGREED.**
 
 Investigation contains `investigation_id`, `thread_id`, `objective`, `status`, `questions`, and `findings`. It must be created with at least one Question; its Finding collection may initially be empty. Questions and Findings are owned as nested entities, with internal references validated against the same Investigation.
+
+
+### 15.22 First Implementation Slice: Investigation Domain Models
+
+Following agreement on the six-field Investigation model and the requirement for at least one initial Question, the first code patch is scoped as a domain-model foundation.
+
+**Files in the patch:**
+
+- Add `agents/terminal/agentic_loop/investigation_models.py`.
+- Add `agents/terminal/agentic_loop/test_investigation_models.py`.
+
+**Domain types in scope:**
+
+- `InvestigationStatus`: `ACTIVE`, `COMPLETED`, `BLOCKED`, `FAILED`.
+- `QuestionStatus`: `OPEN`, `IN_PROGRESS`, `PARTIALLY_RESOLVED`, `RESOLVED`, `BLOCKED`.
+- `FindingStatus`: `PROPOSED`, `TENTATIVE`, `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, `RETRACTED`.
+- `InvestigationQuestion`: `question_id`, `content`, `status`.
+- `InvestigationFinding`: `finding_id`, `content`, `status`, `question_ids`, `evidence_ids`, optional `related_finding_ids`.
+- `Investigation`: `investigation_id`, `thread_id`, `objective`, `status`, `questions`, `findings`.
+
+**Initial model and aggregate validation:**
+
+- Generate UUIDs for Investigation, Question, and Finding identifiers when not supplied.
+- Use initial lifecycle defaults appropriate to newly created entities: Investigation `ACTIVE`, Question `OPEN`, Finding `PROPOSED`.
+- Require non-empty `thread_id`, objective, Question content, and Finding content.
+- Require at least one Question in a newly constructed Investigation.
+- Allow an empty Finding collection at creation.
+- Require every Finding to reference at least one Question.
+- Validate Question and Finding identifier uniqueness within an Investigation.
+- Validate that each Finding's `question_ids` and `related_finding_ids` resolve within the same Investigation; reject self-links and duplicate references.
+- Treat `evidence_ids` as opaque identifiers for existing EvidenceRecords. Validate basic non-empty/duplicate-free input, but do not query or copy EvidenceStore records during model construction.
+
+**Test scope:**
+
+Focused tests will cover UUID/default behavior, enum values and defaults, required/non-empty fields, initial Question requirement, empty initial Findings, multi-question links, cross-investigation/missing relationship rejection, self/duplicate references, and preservation of EvidenceRecord identifiers without external store access.
+
+**Explicit exclusions from this patch:**
+
+No changes to `TerminalState`, standalone runner, graph nodes, prompts, persistence, EvidenceStore, Working Context, or Action History are included. The patch introduces and validates the domain representation only. Runtime integration and lifecycle mutation behavior will be designed and implemented in subsequent slices.
+
+**Status:** Patch scope agreed and prepared for review. This report update does not itself change source code or claim that the patch has been applied or tested.
 
 ---
 

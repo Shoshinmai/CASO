@@ -1804,7 +1804,11 @@ Focused tests will cover UUID/default behavior, enum values and defaults, requir
 
 No changes to `TerminalState`, standalone runner, graph nodes, prompts, persistence, EvidenceStore, Working Context, or Action History are included. The patch introduces and validates the domain representation only. Runtime integration and lifecycle mutation behavior will be designed and implemented in subsequent slices.
 
-**Status:** Patch scope agreed and prepared for review. This report update does not itself change source code or claim that the patch has been applied or tested.
+**Status: PATCH PREPARED AND LOCALLY TESTED; NOT YET APPLIED TO THE REPOSITORY.**
+
+The proposed two-file patch was exercised in an isolated scratch package using Pydantic 2.13.5 and pytest 9.0.2. The focused test file completed with **21 passed**. This validates the patch's model behavior in that scratch environment only; it is not a claim that the patch has been applied to the project branch, run in the repository's full environment, or passed CI.
+
+The implementation uses canonical UUID strings generated with `uuid4()`, following the repository's existing string-based UUID identifier convention. The patch covers the agreed domain representation and aggregate-local validation. It intentionally does not add runtime integration or persistence.
 
 ---
 
@@ -1998,7 +2002,7 @@ This amendment records the subsequent architectural discussion and supersedes th
 - The four-part decomposition is conceptual and requires detailed contract design.
 - Design and implementation are to proceed together in incremental, testable slices; the project must not wait for every architectural detail to be settled before coding.
 - Each slice requires an agreed minimal contract, source-grounded implementation, focused tests, and a report update.
-- No source-code implementation has been performed as part of this report-only amendment.
+- The first domain-model patch is prepared and has 21 passing focused tests in an isolated scratch environment; it has not yet been applied to the repository or validated in the project's full test environment.
 - Automatic internal retry representation is explicitly deferred until a concrete implementation case requires it.
 
 **Unchanged constraints:**

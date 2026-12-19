@@ -1509,9 +1509,9 @@ The design discussions have established the main conceptual boundaries for Inves
 
 **Minimum work before the first Investigation State code slice:**
 
-1. Agree on the remaining minimum fields and relationship rules for Investigation, Question, and Finding, including how Findings link to Questions, EvidenceRecords, and earlier Findings when superseding or revisiting a conclusion.
+1. Agree on the remaining minimum Investigation and Finding fields and relationship rules, including how Findings link to Questions, EvidenceRecords, and earlier Findings when superseding or revisiting a conclusion.
 
-The following are already agreed and will be treated as implementation constraints:
+The minimum Question fields are now agreed in Section 15.19. The following are already agreed and will be treated as implementation constraints:
 
 - One Investigation per Agentic Loop invocation, uniquely identified by a UUID and associated with the existing `thread_id`.
 - The Investigation has one original objective and dynamically extensible Question and Finding collections.
@@ -1669,6 +1669,34 @@ The exact mapping between all Agentic Loop terminal results (including clarifica
 **Decision status: AGREED.**
 
 Investigation has an explicit status with the initial vocabulary `ACTIVE`, `COMPLETED`, `BLOCKED`, and `FAILED`. Complex-execution handoff semantics are explicitly deferred and must not expand this initial domain-model slice.
+
+
+### 15.19 Discussion 5 follow-up: Minimum Question Fields
+
+A follow-up discussion established the minimum conceptual fields for an Investigation Question.
+
+**Decision: A Question has three minimum fields.**
+
+| Field | Type / contract | Purpose |
+|---|---|---|
+| `question_id` | UUID | Stable, unique identifier for the question. |
+| `content` | Non-empty string | Describes the information the Agent needs to establish. |
+| `status` | `QuestionStatus` | Represents the question's current investigation progress using the agreed Question status vocabulary. |
+
+The agreed `QuestionStatus` values are `OPEN`, `IN_PROGRESS`, `PARTIALLY_RESOLVED`, `RESOLVED`, and `BLOCKED`, as defined in Section 15.15.
+
+**Relationship ownership:**
+
+- Question does not contain its own duplicate list of findings.
+- Finding carries the explicit `question_ids` relationship, with validation that each referenced Question belongs to the same Investigation.
+- Question does not store a separate progress summary. Its current status and linked Findings, together with Action History, provide the relevant progress information.
+- The Question's identifier and content remain stable references for Action History and Finding relationships. Any later question refinement semantics must preserve historical meaning and will be designed when required.
+
+The exact Python/Pydantic field constraints, UUID generation behavior, and whether Question content may be amended in place remain implementation details to confirm in the model patch. This decision establishes the minimum domain fields and avoids duplicating the finding relationship on both sides.
+
+**Decision status: AGREED.**
+
+The minimum Question model consists of `question_id`, `content`, and `status`. Findings own the explicit `question_ids` links; Question does not duplicate a findings collection or maintain a separate progress summary.
 
 ---
 

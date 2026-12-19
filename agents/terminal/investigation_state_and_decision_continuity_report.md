@@ -1804,12 +1804,17 @@ Focused tests will cover UUID/default behavior, enum values and defaults, requir
 
 No changes to `TerminalState`, standalone runner, graph nodes, prompts, persistence, EvidenceStore, Working Context, or Action History are included. The patch introduces and validates the domain representation only. Runtime integration and lifecycle mutation behavior will be designed and implemented in subsequent slices.
 
-**Status: PATCH PREPARED AND LOCALLY TESTED; NOT YET APPLIED TO THE REPOSITORY.**
+**Status: PATCH REVIEWED; FOCUSED TESTS PASS; ONE DEFENSIVE VALIDATION FIX PREPARED.**
 
-The proposed two-file patch was exercised in an isolated scratch package using Pydantic 2.13.5 and pytest 9.0.2. The focused test file completed with **21 passed**. This validates the patch's model behavior in that scratch environment only; it is not a claim that the patch has been applied to the project branch, run in the repository's full environment, or passed CI.
+The original two-file patch was reviewed and the focused test file was independently run in an isolated package using Pydantic 2.13.5 and pytest 9.0.2: **21 passed**.
 
-The implementation uses canonical UUID strings generated with `uuid4()`, following the repository's existing string-based UUID identifier convention. The patch covers the agreed domain representation and aggregate-local validation. It intentionally does not add runtime integration or persistence.
+The review found one non-blocking input-validation edge case: the before-validator for `question_ids` and `related_finding_ids` iterates the incoming value without first checking that it is a list/tuple. Explicit `null` (`None`) therefore raises a raw `TypeError` instead of a Pydantic `ValidationError`. A small supplemental patch adds the input-shape guard and a regression test. The corrected focused suite was independently run: **22 passed**.
 
+The supplemental patch is a proposed review correction; it has not been applied to the user's repository. These isolated focused runs do not constitute a full repository test run or CI result.
+
+**Review limitation for the next integration slice:** Pydantic aggregate validation runs when the Investigation is constructed/revalidated. Direct mutation of nested lists (for example, appending a Finding with an invalid Question reference) bypasses the aggregate validator. This is intentionally outside the current model-only patch because lifecycle mutation APIs are not part of this slice, but runtime integration must use explicit validated aggregate updates or reconstruct/revalidate the aggregate rather than mutating relationship lists unchecked.
+
+The patch remains limited to the domain representation and aggregate-local construction validation. It does not add runtime integration or persistence.
 ---
 
 ## 16. Final Conclusion

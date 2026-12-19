@@ -1509,9 +1509,9 @@ The design discussions have established the main conceptual boundaries for Inves
 
 **Minimum work before the first Investigation State code slice:**
 
-1. Agree on the remaining minimum Investigation and Finding fields and relationship rules, including how Findings link to Questions, EvidenceRecords, and earlier Findings when superseding or revisiting a conclusion.
+1. Agree on the remaining minimum Investigation fields and its relationship representation.
 
-The minimum Question fields are now agreed in Section 15.19. The following are already agreed and will be treated as implementation constraints:
+The minimum Question fields are agreed in Section 15.19, and the minimum Finding fields and references are agreed in Section 15.20. The following are already agreed and will be treated as implementation constraints:
 
 - One Investigation per Agentic Loop invocation, uniquely identified by a UUID and associated with the existing `thread_id`.
 - The Investigation has one original objective and dynamically extensible Question and Finding collections.
@@ -1697,6 +1697,37 @@ The exact Python/Pydantic field constraints, UUID generation behavior, and wheth
 **Decision status: AGREED.**
 
 The minimum Question model consists of `question_id`, `content`, and `status`. Findings own the explicit `question_ids` links; Question does not duplicate a findings collection or maintain a separate progress summary.
+
+
+### 15.20 Discussion 5 follow-up: Minimum Finding Fields
+
+A follow-up discussion established the minimum conceptual fields for an Investigation Finding.
+
+**Decision: A Finding has five core fields and one optional relationship field.**
+
+| Field | Type / contract | Purpose |
+|---|---|---|
+| `finding_id` | UUID | Stable, unique identifier for the finding. |
+| `content` | Non-empty string | Describes what the Agent currently understands, infers, or has established. |
+| `status` | `FindingStatus` | Represents the finding's current standing using the agreed Finding status vocabulary. |
+| `question_ids` | List[UUID] | Explicitly identifies the one or more investigation questions this finding helps answer. Must contain at least one question reference. |
+| `evidence_ids` | List[str] | References the existing EvidenceRecords that support, challenge, or otherwise inform the finding. |
+| `related_finding_ids` | Optional list[UUID] | References other findings related to this finding, including earlier findings that were superseded or retracted and later findings that revisit them. |
+
+The agreed Finding statuses are `PROPOSED`, `TENTATIVE`, `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, and `RETRACTED`, as defined in Section 15.11.
+
+**Relationship and ownership rules:**
+
+1. Every Finding must reference at least one Question through `question_ids`. A Finding may reference multiple Questions; each referenced Question must belong to the same Investigation.
+2. `evidence_ids` contains identifiers of existing EvidenceRecords. The Finding does not embed or duplicate EvidenceRecord content.
+3. `related_finding_ids` is optional and may be empty. When populated, each referenced Finding must belong to the same Investigation.
+4. `related_finding_ids` preserves explicit relationships between conclusions. In particular, a new Finding that revisits an earlier `SUPERSEDED` or `RETRACTED` Finding references that earlier Finding while the earlier record retains its terminal status.
+5. Related-finding links must not be used as a substitute for the explicit Question links or EvidenceRecord references.
+6. The exact relationship type/direction semantics (for example, whether a link is specifically "supersedes", "revisits", or another relation) can be made more precise when the transition/update contract requires it. The initial domain model only needs to preserve stable references without inventing a more detailed relationship taxonomy prematurely.
+
+**Decision status: AGREED.**
+
+The minimum Finding model consists of `finding_id`, `content`, `status`, `question_ids`, and `evidence_ids`, with optional `related_finding_ids` for explicit relationships to other findings. Question and EvidenceRecord ownership remains with their respective domain/store; the Finding holds references.
 
 ---
 

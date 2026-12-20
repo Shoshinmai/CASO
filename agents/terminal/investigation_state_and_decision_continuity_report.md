@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Investigation complete; Agentic Loop memory architecture clarified; implementation not started
+**Status:** Initial Investigation/Question/Finding domain-model slice applied in the user's working tree; 22 focused tests reported passing; runtime integration remains pending
 
 ---
 
@@ -1804,17 +1804,15 @@ Focused tests will cover UUID/default behavior, enum values and defaults, requir
 
 No changes to `TerminalState`, standalone runner, graph nodes, prompts, persistence, EvidenceStore, Working Context, or Action History are included. The patch introduces and validates the domain representation only. Runtime integration and lifecycle mutation behavior will be designed and implemented in subsequent slices.
 
-**Status: PATCH REVIEWED; FOCUSED TESTS PASS; ONE DEFENSIVE VALIDATION FIX PREPARED.**
+**Status: USER REPORTS PATCH APPLIED LOCALLY; 22 FOCUSED TESTS PASS.**
 
-The original two-file patch was reviewed and the focused test file was independently run in an isolated package using Pydantic 2.13.5 and pytest 9.0.2: **21 passed**.
+The user reports that the original two-file domain-model patch and the supplemental UUID-reference input guard have been applied to their working tree, and that the focused test suite now reports **22 passed**.
 
-The review found one non-blocking input-validation edge case: the before-validator for `question_ids` and `related_finding_ids` iterates the incoming value without first checking that it is a list/tuple. Explicit `null` (`None`) therefore raises a raw `TypeError` instead of a Pydantic `ValidationError`. A small supplemental patch adds the input-shape guard and a regression test. The corrected focused suite was independently run: **22 passed**.
+The latest GitHub branch snapshot available during this review did not contain `agents/terminal/agentic_loop/investigation_models.py` or `test_investigation_models.py`. Therefore, the applied source files and the 22-test result are recorded as user-reported; they have not been independently rerun from the remote branch in this review.
 
-The supplemental patch is a proposed review correction; it has not been applied to the user's repository. These isolated focused runs do not constitute a full repository test run or CI result.
+**Review limitation for runtime integration:** Pydantic aggregate validation runs when the Investigation is constructed or explicitly revalidated. Direct mutation of nested lists (for example, appending a Finding with an invalid Question reference) bypasses the aggregate validator. Runtime integration must therefore use validated aggregate updates or reconstruct/revalidate the aggregate rather than mutating relationship lists unchecked.
 
-**Review limitation for the next integration slice:** Pydantic aggregate validation runs when the Investigation is constructed/revalidated. Direct mutation of nested lists (for example, appending a Finding with an invalid Question reference) bypasses the aggregate validator. This is intentionally outside the current model-only patch because lifecycle mutation APIs are not part of this slice, but runtime integration must use explicit validated aggregate updates or reconstruct/revalidate the aggregate rather than mutating relationship lists unchecked.
-
-The patch remains limited to the domain representation and aggregate-local construction validation. It does not add runtime integration or persistence.
+The first slice remains limited to domain representation and aggregate-local construction validation. Runtime integration and persistence have not yet been implemented.
 ---
 
 ## 16. Final Conclusion
@@ -1845,7 +1843,7 @@ The original evidence architecture remains valid. The proposed change adds the m
 
 That is the central architectural change recommended by this report.
 
-**Implementation status:** Not started.  
+**Implementation status:** Initial Investigation/Question/Finding domain-model slice reported applied in the user's working tree; 22 focused tests reported passing. Runtime initialization and integration remain pending.  
 **Design status:** Initial architectural ownership decisions clarified; detailed contracts, lifecycle, persistence, and integration design remain open.  
 **Prototype 3 R1.3-C:** Unchanged; existing validation gate remains in progress.
 
@@ -2007,7 +2005,7 @@ This amendment records the subsequent architectural discussion and supersedes th
 - The four-part decomposition is conceptual and requires detailed contract design.
 - Design and implementation are to proceed together in incremental, testable slices; the project must not wait for every architectural detail to be settled before coding.
 - Each slice requires an agreed minimal contract, source-grounded implementation, focused tests, and a report update.
-- The first domain-model patch is prepared and has 21 passing focused tests in an isolated scratch environment; it has not yet been applied to the repository or validated in the project's full test environment.
+- The user reports the first domain-model patch and supplemental validation fix are applied locally and 22 focused tests pass; the source files are not yet visible in the remote branch snapshot used for this report update.
 - Automatic internal retry representation is explicitly deferred until a concrete implementation case requires it.
 
 **Unchanged constraints:**

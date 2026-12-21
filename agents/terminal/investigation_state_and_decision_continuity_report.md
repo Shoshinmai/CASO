@@ -2229,13 +2229,18 @@ Event models must not replace or be folded into the Investigation aggregate. Lik
 
 The event-model patch should be added alongside the existing domain models within the investigator package, rather than creating a second or competing Investigation model. The exact module name and payload classes will be chosen in that implementation slice.
 
-### 19.10 Runtime execution paths relevant to event publishing
+### 19.10 Main Agent loop and event-publishing boundary
 
-Source inspection identified two ways the Agentic Loop is currently implemented:
+The user's clarification establishes the **LangGraph implementation as the single authoritative Main Agent loop** for this architecture. The graph was intentionally made the main loop while complex execution remains outside the current scope and is reserved for a separate design.
 
-1. **LangGraph graph path:** runtime_graph.py wires task_initializer to the Agentic Loop graph nodes in agentic_loop_nodes.py. This is the path currently connected to the compiled runtime_graph.
-2. **Standalone runner path:** agentic_loop_runner.py exposes run_agentic_loop(), which runs its own Python while loop and calls shared operations directly. It is a separate callable implementation; it is not the node sequence wired into runtime_graph.py.
+The earlier description of `agentic_loop_runner.py` as a second, alternative execution path was incorrect for the project architecture and must not guide the event design. The presence of helper/runner code in the repository does not establish a second main loop or authorize a parallel orchestration design.
 
-These are not two agents and are not executed simultaneously by the current graph. They are two orchestration implementations around shared operations such as decide_next_action(), execute_selected_capability(), analyze_capability_result(), and consult_critic_once().
+Accordingly:
 
-Event publication should therefore be placed in reusable event-publishing operations and at the necessary orchestration boundaries, rather than being implemented only inside LangGraph node functions. This will allow both implementations to emit the same event contract if/when both are used. The initial integration should target the currently active graph path while keeping shared operation boundaries reusable; standalone integration should be covered when that runner is brought into the event-enabled execution contract.
+- `runtime_graph.py` and its Agentic Loop nodes are the source of truth for Main Agent orchestration.
+- The six accepted Investigation events are designed for this LangGraph loop.
+- Event contract types and reusable event-construction/publishing helpers may live in the `investigator` package, but integration must follow the LangGraph lifecycle and its actual node/operation boundaries.
+- Do not introduce or optimize a separate standalone main-loop path as part of this work.
+- Complex execution and its separate architecture remain explicitly deferred. Do not alter, implement, or infer its handoff semantics while implementing the Investigation Agent event contract.
+
+The first event-model slice is deliberately independent of graph wiring. It defines the event envelope, typed payloads, identifiers, and batch-order validation. The subsequent integration slice will publish those events from the authoritative LangGraph loop.

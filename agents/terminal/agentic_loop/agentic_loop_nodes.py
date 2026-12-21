@@ -23,6 +23,7 @@ from agents.terminal.agentic_loop.agentic_loop_operations import (
 )
 from agents.terminal.agentic_loop.events.event_models import (
     AgentDecisionRecordedEvent,
+    AgenticLoopTerminatedEvent,
     CapabilityAttemptAnalyzedEvent,
     CapabilityAttemptStartedEvent,
     DecisionBlockedEvent,
@@ -439,7 +440,7 @@ async def agentic_loop_tool_analyzer_node(
         # ======================================================
         # PUBLISH CAPABILITY_ATTEMPT_ANALYZED
         # ======================================================
-    
+
         analyzed_event = CapabilityAttemptAnalyzedEvent(
             investigation_id=state["agentic_loop_investigation_id"],
             event_sequence=next_event_sequence(events),
@@ -534,20 +535,30 @@ def end_agentic_loop_critic_consultation_node(
 
 
 def agentic_loop_terminal_node(state: TerminalState) -> dict:
-    """Persist an isolated-loop result and produce user-facing output.
+    """Persist the terminal result, publish its event, and produce output.
 
     This path intentionally does not claim that the runtime's
     authoritative goal-completion gate has verified the goal.
     """
+
     result = state.get("agentic_loop_result")
     decision = state.get("agentic_loop_decision")
     observations = [record.content for record in _observations(state)]
 
+    # ==========================================================
+    # CONSTRUCT FINAL RESULT
+    # ==========================================================
+
     if result is None:
+
         decisions_made = state.get("agentic_loop_decisions_made", 0)
-        critic_responses = state.get("agentic_loop_critic_responses_received", 0)
+        critic_responses = state.get(
+            "agentic_loop_critic_responses_received",
+            0,
+        )
 
         if decision is None:
+
             result = AgenticLoopResult(
                 status=AgenticLoopStatus.FAILED,
                 decisions_made=decisions_made,
@@ -560,6 +571,7 @@ def agentic_loop_terminal_node(state: TerminalState) -> dict:
             )
 
         elif decision.action == AgenticLoopAction.FINISH:
+
             result = AgenticLoopResult(
                 status=AgenticLoopStatus.FINISHED,
                 decisions_made=decisions_made,
@@ -571,6 +583,7 @@ def agentic_loop_terminal_node(state: TerminalState) -> dict:
             )
 
         elif decision.action == AgenticLoopAction.CLARIFICATION:
+
             result = AgenticLoopResult(
                 status=AgenticLoopStatus.CLARIFICATION_REQUIRED,
                 decisions_made=decisions_made,
@@ -581,6 +594,7 @@ def agentic_loop_terminal_node(state: TerminalState) -> dict:
             )
 
         elif decision.action == AgenticLoopAction.COMPLEX_EXECUTION:
+
             result = AgenticLoopResult(
                 status=AgenticLoopStatus.COMPLEX_EXECUTION_REQUESTED,
                 decisions_made=decisions_made,
@@ -590,6 +604,7 @@ def agentic_loop_terminal_node(state: TerminalState) -> dict:
             )
 
         else:
+
             result = AgenticLoopResult(
                 status=AgenticLoopStatus.FAILED,
                 decisions_made=decisions_made,
@@ -601,9 +616,99 @@ def agentic_loop_terminal_node(state: TerminalState) -> dict:
                 ),
             )
 
+    # ==========================================================
+    # PUBLISH AGENTIC_LOOP_TERMINATED
+    # ==========================================================
+
+    investigation_id = state.get("agentic_loop_investigation_id")
+
+    if not investigation_id:
+        raise RuntimeError(
+            "Cannot publish AGENTIC_LOOP_TERMINATED without "
+            "an initialized Investigation ID."
+        )
+
+    events = list(state.get("agentic_loop_investigation_events") or [])
+
+    if not events:
+        raise RuntimeError(
+            "Cannot publish AGENTIC_LOOP_TERMINATED without "
+            "the initialized Investigation event log."
+        )
+
+    if (
+        events[0].event_type != "INVESTIGATION_STARTED"
+        or events[0].investigation_id != investigation_id
+    ):
+        raise RuntimeError(
+            "The Investigation event log does not begin with "
+            "the expected INVESTIGATION_STARTED event."
+        )
+
+    terminal_payload = {
+        "investigation_id": investigation_id,
+        "terminal_status": result.status,
+        "decisions_made": result.decisions_made,
+        "final_response": result.final_response,
+        "clarification_question": result.clarification_question,
+        "rationale": result.rationale,
+        "completion_evidence": list(result.completion_evidence),
+        "error": result.error,
+    }
+
+    existing_terminal_events = [
+        event for event in events if isinstance(event, AgenticLoopTerminatedEvent)
+    ]
+
+    if len(existing_terminal_events) > 1:
+        raise RuntimeError(
+            "The Investigation event log contains multiple "
+            "AGENTIC_LOOP_TERMINATED events."
+        )
+
+    if existing_terminal_events:
+
+        # The terminal node may be retried or resumed.
+        # Reuse the existing event only when its payload matches.
+        existing_event = existing_terminal_events[0]
+
+        existing_payload = {
+            field: getattr(existing_event, field) for field in terminal_payload
+        }
+
+        if existing_payload != terminal_payload:
+            raise RuntimeError(
+                "An existing AGENTIC_LOOP_TERMINATED event "
+                "does not match the current terminal result."
+            )
+
+        if events[-1].event_id != existing_event.event_id:
+            raise RuntimeError(
+                "AGENTIC_LOOP_TERMINATED must be the final "
+                "event in the Investigation event log."
+            )
+
+    else:
+
+        terminal_event = AgenticLoopTerminatedEvent(
+            event_sequence=next_event_sequence(events),
+            **terminal_payload,
+        )
+
+        events = append_investigation_event(
+            events,
+            terminal_event,
+        )
+
+    # ==========================================================
+    # BUILD USER-FACING OUTPUT
+    # ==========================================================
+
     if result.status == AgenticLoopStatus.FINISHED:
+
         # FINISH is not authoritative goal-completion verification.
         output_type = OutputType.PARTIAL_COMPLETION
+
         message = (
             "The isolated agentic loop produced the following result. "
             "The existing runtime completion gate was not run, so goal "
@@ -612,14 +717,18 @@ def agentic_loop_terminal_node(state: TerminalState) -> dict:
         )
 
     elif result.status == AgenticLoopStatus.CLARIFICATION_REQUIRED:
+
         output_type = OutputType.BLOCKED
+
         message = (
             "The agentic loop needs clarification before it can continue:\n\n"
             f"{result.clarification_question}"
         )
 
     elif result.status == AgenticLoopStatus.COMPLEX_EXECUTION_REQUESTED:
+
         output_type = OutputType.BLOCKED
+
         message = (
             "The isolated agentic loop requested complex execution, but "
             "that workflow is intentionally disabled in this test phase.\n\n"
@@ -627,14 +736,18 @@ def agentic_loop_terminal_node(state: TerminalState) -> dict:
         )
 
     elif result.status == AgenticLoopStatus.FAILED:
+
         output_type = OutputType.FAILED
+
         message = (
             "The isolated agentic loop failed.\n\n"
             f"{result.error or 'No error details are available.'}"
         )
 
     else:
+
         output_type = OutputType.FAILED
+
         message = (
             "The isolated agentic loop failed.\n\n"
             f"{result.error or 'No error details are available.'}"
@@ -642,6 +755,7 @@ def agentic_loop_terminal_node(state: TerminalState) -> dict:
 
     return {
         "agentic_loop_result": result,
+        "agentic_loop_investigation_events": events,
         "agent_output": AgentOutput(
             output_type=output_type,
             message=message,

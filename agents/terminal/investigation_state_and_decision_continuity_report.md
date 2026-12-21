@@ -2122,17 +2122,26 @@ The Main Agent and Investigation Agent should not independently mutate the same 
 
 A synchronization point may still be required before a Main-Agent decision that depends on a pending Investigation update. The existence and scope of such a barrier are open design details; they do not change the selected concurrent event-driven execution model.
 
-### 19.5 Open design question: event observation versus LLM interpretation triggers
+### 19.5 Interpretation-trigger policy: explicit event-triggered LLM turns
 
-One sub-question remains unresolved. The two alternatives concern **when the Investigation Agent invokes semantic interpretation**, not whether the overall architecture is concurrent and event-driven.
+The design considered two alternatives for deciding when the Investigation Agent invokes semantic interpretation:
 
-**Alternative A — Continuous event observation with agent-selected interpretation.** The Investigation Agent consumes the event stream and decides, using its own logic, whether the incoming event or accumulated event sequence requires an LLM interpretation/update. It may ignore routine events, combine several events, or decide that the current Investigation State is already adequate.
+- **Alternative A:** The Investigation Agent consumes the event stream and decides for itself whether an event or accumulated event sequence warrants an LLM turn.
+- **Alternative B:** The runtime/event policy identifies event types or event combinations that trigger an Investigation Agent LLM turn. The Investigation Agent interprets the triggering event payload together with relevant investigation context.
 
-**Alternative B — Explicit event-triggered interpretation.** The runtime/event contract identifies which event types or event combinations warrant an Investigation Agent LLM turn. The Investigation Agent is invoked for those triggers and interprets the associated event payload and relevant investigation context. Other events may still be recorded or consumed without an LLM call.
+**Decision: Adopt Alternative B for the initial implementation.**
 
-These alternatives may share the same event transport and concurrent worker. The unresolved distinction is whether the Investigation Agent itself decides when to spend an LLM turn, or whether the trigger policy is primarily defined by the event contract/orchestrator.
+The runtime/event policy will define explicit interpretation triggers. The Investigation Agent remains responsible for semantic interpretation and for proposing Investigation State changes; it does not become responsible for scheduling its own LLM turns.
 
-No choice is recorded for this sub-question yet. It should be resolved with a concrete event-sequence example and cost/latency/consistency trade-offs before implementation.
+The decision is motivated by implementation predictability and testability. The event contracts, concurrency behavior, and state-update boundaries are still being established. Giving the Investigation Agent an additional adaptive decision mechanism for scheduling its own LLM calls would add another layer of behavior before the basic lifecycle has been validated.
+
+**This does not mean invoking the LLM for every event.** The trigger policy should identify meaningful event types or event combinations, and it should support batching related events so that one interpretation turn can consider accumulated context. Routine events may be consumed, recorded, or coalesced without causing an LLM call.
+
+For example, the runtime may publish action-selected and capability-started events without triggering interpretation, while a capability completion/failure or evidence-persisted event may trigger an interpretation turn. The exact trigger set and batching rules are not yet specified; these must be derived from the event contract and concrete runtime flow rather than assumed from these illustrative examples.
+
+The Investigation Agent still determines what the triggering information means, whether Questions or Findings should change, and what update proposal to emit. The deterministic state boundary validates and applies accepted proposals.
+
+This choice is for the initial implementation. The trigger policy may be revisited if runtime evidence shows that fixed event triggers systematically miss meaningful progress or cause unnecessary LLM invocations.
 
 ### 19.6 Relationship to the earlier initial-Question decision
 
@@ -2156,8 +2165,8 @@ The new architecture refines its placement:
 - Initial Question generation is part of the Investigation Agent's startup responsibility.
 
 **Still open:**
-- Whether the Investigation Agent chooses when to invoke LLM interpretation or receives explicitly designated interpretation triggers.
-- Event schemas, event ordering, delivery guarantees, and idempotency.
+- Exact event schemas, which event types/combinations trigger interpretation, and batching/coalescing rules.
+- Event ordering, delivery guarantees, and idempotency.
 - The exact ownership/API of the Investigation State Manager.
 - Concurrency control and update conflict handling.
 - Freshness/synchronization requirements before Main-Agent decisions.

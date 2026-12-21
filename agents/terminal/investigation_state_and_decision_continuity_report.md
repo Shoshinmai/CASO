@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Investigation complete; Agentic Loop memory architecture clarified; implementation not started
+**Status:** Initial Investigation/Question/Finding domain-model slice applied in the user's working tree; 22 focused tests reported passing; runtime integration remains pending
 
 ---
 
@@ -1511,8 +1511,8 @@ The minimum Investigation, Question, and Finding fields and their internal relat
 
 The patch scope is defined in Section 15.22:
 
-- Add the dedicated domain models in `agents/terminal/agentic_loop/investigation_models.py`.
-- Add focused validation tests in `agents/terminal/agentic_loop/test_investigation_models.py`.
+- Add the dedicated domain models in `agents/terminal/agentic_loop/investigator/investigation_models.py`.
+- Add focused validation tests in `agents/terminal/agentic_loop/investigator/test_investigation_models.py`.
 - Keep this slice independent of runtime wiring, persistence, prompts, Action History, and Working Context.
 
 After the patch is applied, run the focused tests, review any failures, and update this report with the actual implementation/test status. Runtime integration follows in a separate slice.
@@ -1772,8 +1772,8 @@ Following agreement on the six-field Investigation model and the requirement for
 
 **Files in the patch:**
 
-- Add `agents/terminal/agentic_loop/investigation_models.py`.
-- Add `agents/terminal/agentic_loop/test_investigation_models.py`.
+- Add `agents/terminal/agentic_loop/investigator/investigation_models.py`.
+- Add `agents/terminal/agentic_loop/investigator/test_investigation_models.py`.
 
 **Domain types in scope:**
 
@@ -1804,13 +1804,46 @@ Focused tests will cover UUID/default behavior, enum values and defaults, requir
 
 No changes to `TerminalState`, standalone runner, graph nodes, prompts, persistence, EvidenceStore, Working Context, or Action History are included. The patch introduces and validates the domain representation only. Runtime integration and lifecycle mutation behavior will be designed and implemented in subsequent slices.
 
-**Status: PATCH PREPARED AND LOCALLY TESTED; NOT YET APPLIED TO THE REPOSITORY.**
+**Status: USER REPORTS PATCH APPLIED LOCALLY; 22 FOCUSED TESTS PASS.**
 
-The proposed two-file patch was exercised in an isolated scratch package using Pydantic 2.13.5 and pytest 9.0.2. The focused test file completed with **21 passed**. This validates the patch's model behavior in that scratch environment only; it is not a claim that the patch has been applied to the project branch, run in the repository's full environment, or passed CI.
+The user reports that the original two-file domain-model patch and the supplemental UUID-reference input guard have been applied to their working tree, and that the focused test suite now reports **22 passed**.
 
-The implementation uses canonical UUID strings generated with `uuid4()`, following the repository's existing string-based UUID identifier convention. The patch covers the agreed domain representation and aggregate-local validation. It intentionally does not add runtime integration or persistence.
+The latest GitHub branch snapshot available during this review did not contain `agents/terminal/agentic_loop/investigator/investigation_models.py` or `test_investigation_models.py`. Therefore, the applied source files and the 22-test result are recorded as user-reported; they have not been independently rerun from the remote branch in this review.
+
+**Review limitation for runtime integration:** Pydantic aggregate validation runs when the Investigation is constructed or explicitly revalidated. Direct mutation of nested lists (for example, appending a Finding with an invalid Question reference) bypasses the aggregate validator. Runtime integration must therefore use validated aggregate updates or reconstruct/revalidate the aggregate rather than mutating relationship lists unchecked.
+
+The first slice remains limited to domain representation and aggregate-local construction validation. Runtime integration and persistence have not yet been implemented.
+
+### 15.23 Discussion 6: LLM-Generated Initial Investigation Questions
+
+A follow-up discussion considered how the initial Question collection should be created when a new Investigation begins.
+
+**Option A — Deterministic initial question:** The runtime creates one generic opening Question directly from the objective, and the Agent adds more specific questions later.
+
+**Option B — LLM-generated initial questions:** An LLM interprets the user's objective and proposes an initial set of specific investigative questions before the Agentic Loop begins its capability/action cycle.
+
+**Decision: Adopt Option B — use an LLM to generate the initial investigation questions.**
+
+The rationale is that an Investigation is not merely a container for the user's objective. Its initial Question set should reflect a semantic interpretation of what must be established to make progress toward that objective. A deterministic transformation of the objective into one generic question would not provide that understanding.
+
+**Conceptual responsibility boundary:**
+
+- The LLM interprets the original objective and proposes an initial set of relevant, actionable Questions.
+- The deterministic domain/runtime layer remains responsible for constructing the Investigation, assigning its identifiers and initial lifecycle values, and validating the proposed Questions against the agreed domain-model contract.
+- LLM-generated questions are proposals that must pass domain validation; LLM output does not bypass required fields, UUID assignment, status defaults, or aggregate relationship validation.
+- The initial Investigation must still contain at least one valid Question.
+- The Question set remains dynamically extensible. The initial LLM-generated set is a starting point, not a fixed plan or an exhaustive inventory of every question that may become relevant.
+
+This decision establishes the use of semantic LLM interpretation for initial question generation. It does not yet settle the precise prompt/schema, model selection, number or granularity of questions, whether workspace/capability context is supplied, retry/failure behavior if generation fails, or whether the standalone and graph paths invoke a shared initializer function. Those details should be designed against the actual runtime integration slice.
+
+**Decision status: AGREED.**
+
+Initial Investigation Questions will be generated by an LLM interpreting the original user objective. The runtime then constructs and validates the Investigation deterministically. A generic deterministic placeholder question is not the default initialization strategy.
 
 ---
+
+
+**Subsequent implementation-mechanism qualification:** The later proposal to introduce a dedicated Investigation Agent (recorded in Section 19) refines how this LLM interpretation will be performed. The initial-question generation responsibility remains valid, but it should be considered the Investigation Agent's kickoff work rather than assumed to be a one-off initializer call owned directly by the runtime. The companion-agent design and event-trigger policy must be settled before the next implementation patch.
 
 ## 16. Final Conclusion
 
@@ -1840,7 +1873,7 @@ The original evidence architecture remains valid. The proposed change adds the m
 
 That is the central architectural change recommended by this report.
 
-**Implementation status:** Not started.  
+**Implementation status:** Initial Investigation/Question/Finding domain-model slice reported applied in the user's working tree; 22 focused tests reported passing. Runtime initialization and integration remain pending.  
 **Design status:** Initial architectural ownership decisions clarified; detailed contracts, lifecycle, persistence, and integration design remain open.  
 **Prototype 3 R1.3-C:** Unchanged; existing validation gate remains in progress.
 
@@ -2002,10 +2035,212 @@ This amendment records the subsequent architectural discussion and supersedes th
 - The four-part decomposition is conceptual and requires detailed contract design.
 - Design and implementation are to proceed together in incremental, testable slices; the project must not wait for every architectural detail to be settled before coding.
 - Each slice requires an agreed minimal contract, source-grounded implementation, focused tests, and a report update.
-- The first domain-model patch is prepared and has 21 passing focused tests in an isolated scratch environment; it has not yet been applied to the repository or validated in the project's full test environment.
+- The current branch contains the Investigation domain models and focused tests under the investigator package. The user reports 22 focused tests pass; that test result has not been independently rerun during this report update.
+- A dedicated Investigation Agent has since been proposed as a separate companion component to the Main Agentic Loop; the user selected a concurrent, event-driven operating model. See Section 19.
+- The user selected explicit runtime/event-policy interpretation triggers (Case B) for the initial implementation. The agreed initial six-event set and trigger choices are recorded in Section 19.8.
 - Automatic internal retry representation is explicitly deferred until a concrete implementation case requires it.
 
 **Unchanged constraints:**
 - The existing R1.3-C gate remains unchanged and in progress as previously recorded.
 - This amendment does not waive, reorder, or mark complete any Prototype 3 requirement.
 - This amendment does not authorize changes to the runtime, graph, memory models, or persistence implementation.
+
+
+---
+
+## 19. Dedicated Investigation Agent: Concurrent Event-Driven Companion
+
+### 19.1 Architectural proposal
+
+A subsequent discussion introduced a dedicated **Investigation Agent** that operates alongside the Main Agentic Loop and continuously maintains the Investigation State.
+
+This is a change in architectural shape from the earlier idea of making a single LLM call to generate initial Questions before the Agentic Loop begins. Initial Question generation remains necessary, but it becomes part of the Investigation Agent's startup responsibility rather than defining the whole feature.
+
+The proposed responsibility split is:
+
+| Component | Primary responsibility |
+|---|---|
+| Main Agent (Agentic Loop) | Pursue the user's objective: choose actions/capabilities, execute them, inspect results, and decide what to do next |
+| Investigation Agent | Interpret the objective and the evolving runtime activity; propose changes to Questions, Findings, uncertainty, and Investigation status |
+| Investigation State Manager / deterministic domain boundary | Validate and apply accepted state changes while enforcing domain invariants |
+| EvidenceStore | Remain the authoritative owner of source-grounded EvidenceRecords; the Investigation Agent references evidence rather than duplicating it |
+
+The Investigation Agent is a separate architectural component. It is not merely an initialization function, a new prompt inside the Main Agent, or another name for the Investigation State data model.
+
+### 19.2 Execution model decision: concurrent and event-driven
+
+**Decision: Use a concurrent, event-driven Investigation Agent alongside the Main Agent.**
+
+The user selected this operating model rather than a sequential observer that is called inline after each Main Agent action.
+
+Under this model, the Main Agent publishes structured runtime events as meaningful lifecycle transitions occur. The Investigation Agent consumes those events while the Main Agent continues its own work. It uses semantic interpretation to determine whether the Investigation State should change and, where appropriate, emits a structured update proposal.
+
+Illustrative event categories include:
+
+- Investigation/run start, carrying the objective and invocation identity.
+- Main-Agent decision recorded, carrying the selected action and its operational rationale.
+- Capability execution started.
+- Capability completed, failed, or was blocked, with bounded result metadata and references.
+- Observation created or updated.
+- Evidence persisted, carrying EvidenceRecord identifiers rather than copied evidence payloads.
+- Main-Agent termination, carrying the terminal outcome.
+
+These names are illustrative. The event vocabulary, payload schemas, ordering guarantees, and delivery semantics have not yet been specified.
+
+### 19.3 Authority and state integrity
+
+The Investigation Agent should interpret activity and propose domain changes; it should not gain unrestricted write access to authoritative Investigation collections.
+
+The intended responsibility boundary is:
+
+1. The Main Agent emits events describing decisions and execution lifecycle transitions.
+2. The event-driven Investigation Agent consumes relevant events and performs LLM-assisted interpretation.
+3. It emits a typed update proposal (for example, add/refine a Question, propose or revise a Finding, or recommend a Question/Investigation status transition).
+4. A deterministic state boundary validates the proposal against the Investigation domain contract and applies it through validation-safe aggregate updates.
+5. The Main Agent's subsequent decision context receives an appropriate projection of the latest accepted Investigation State.
+
+This preserves the distinction between semantic interpretation and authoritative state mutation. LLM output does not bypass model validation, relationship checks, lifecycle constraints, or evidence-reference integrity rules.
+
+The Investigation Agent must not take over the Main Agent's responsibility for choosing or executing investigative capabilities. Its purpose is to maintain the representation of investigative progress, not to become a second action executor.
+
+### 19.4 Concurrency implications
+
+Concurrent operation means the Investigation Agent can process events independently while the Main Agent continues its loop. It does **not** by itself settle how concurrent updates are made safe.
+
+The implementation design must address at least:
+
+- event ordering and sequence/version information;
+- duplicate delivery and idempotent event handling;
+- event loss, retries, and recovery after worker failure;
+- whether events are processed in order per investigation;
+- how competing or stale update proposals are detected;
+- serialized/atomic application of Investigation State changes;
+- how the Main Agent obtains a sufficiently fresh Investigation State before constructing its next decision context;
+- how the Investigation Agent is drained or finalized when the Main Agent terminates.
+
+The Main Agent and Investigation Agent should not independently mutate the same Investigation object without a defined consistency mechanism. A concurrent worker can produce proposals, while a single state manager or equivalent serialized boundary owns authoritative application.
+
+A synchronization point may still be required before a Main-Agent decision that depends on a pending Investigation update. The existence and scope of such a barrier are open design details; they do not change the selected concurrent event-driven execution model.
+
+### 19.5 Interpretation-trigger policy: explicit event-triggered LLM turns
+
+The design considered two alternatives for deciding when the Investigation Agent invokes semantic interpretation:
+
+- **Alternative A:** The Investigation Agent consumes the event stream and decides for itself whether an event or accumulated event sequence warrants an LLM turn.
+- **Alternative B:** The runtime/event policy identifies event types or event combinations that trigger an Investigation Agent LLM turn. The Investigation Agent interprets the triggering event payload together with relevant investigation context.
+
+**Decision: Adopt Alternative B for the initial implementation.**
+
+The runtime/event policy will define explicit interpretation triggers. The Investigation Agent remains responsible for semantic interpretation and for proposing Investigation State changes; it does not become responsible for scheduling its own LLM turns.
+
+The decision is motivated by implementation predictability and testability. The event contracts, concurrency behavior, and state-update boundaries are still being established. Giving the Investigation Agent an additional adaptive decision mechanism for scheduling its own LLM calls would add another layer of behavior before the basic lifecycle has been validated.
+
+**This does not mean invoking the LLM for every event.** The trigger policy should identify meaningful event types or event combinations, and it should support batching related events so that one interpretation turn can consider accumulated context. Routine events may be consumed, recorded, or coalesced without causing an LLM call.
+
+For example, the runtime may publish action-selected and capability-started events without triggering interpretation, while a capability completion/failure or evidence-persisted event may trigger an interpretation turn. The initial trigger set is now recorded in Section 19.8. Exact typed payload schemas, batching/coalescing rules, event ordering, and delivery semantics remain to be specified.
+
+The Investigation Agent still determines what the triggering information means, whether Questions or Findings should change, and what update proposal to emit. The deterministic state boundary validates and applies accepted proposals.
+
+This choice is for the initial implementation. The trigger policy may be revisited if runtime evidence shows that fixed event triggers systematically miss meaningful progress or cause unnecessary LLM invocations.
+
+### 19.6 Relationship to the earlier initial-Question decision
+
+Section 15.23 records the decision to use LLM semantic interpretation to propose initial Questions. That decision remains in force.
+
+The new architecture refines its placement:
+
+- On investigation start, the Investigation Agent receives the objective and proposes the initial Question set.
+- The deterministic domain layer constructs and validates the Investigation aggregate.
+- During the run, subsequent events allow the Investigation Agent to propose additional Questions, refine the investigation's interpretation, and update Findings/statuses as evidence and outcomes accumulate.
+- The initial Question set is therefore a starting state maintained by a continuing companion, not a static plan that the Main Agent is expected to maintain by itself.
+
+
+### 19.7 Current design status and implementation boundary
+
+**Agreed:**
+- The Investigation Agent is a separate architectural component.
+- It operates concurrently alongside the Main Agent.
+- Communication is event-driven.
+- It uses LLM-assisted semantic interpretation to propose updates to the Investigation State.
+- Deterministic validation/application remains responsible for authoritative state integrity.
+- Initial Question generation is part of the Investigation Agent's startup responsibility.
+
+**Still open:**
+- Exact typed payload schemas, event-envelope fields, and batching/coalescing rules.
+- Event ordering, delivery guarantees, and idempotency.
+- The exact ownership/API of the Investigation State Manager.
+- Concurrency control and update conflict handling.
+- Freshness/synchronization requirements before Main-Agent decisions.
+- Failure recovery, shutdown, and finalization behavior.
+- How observations, Action History records, and EvidenceRecord references are projected into the Investigation Agent's bounded context.
+
+**Implementation status:** No companion-agent runtime, event bus/queue, event schema, state manager, prompt, or graph wiring is implemented by this report amendment. The next implementation slice should define the minimal typed event envelope and payload contracts, event identity/sequence rules, and focused tests before event publication and concurrent-worker wiring.
+
+### 19.8 Agreed initial event set and interpretation triggers
+
+The user reviewed and accepted the proposed six-event initial contract, including **DECISION_BLOCKED as an Investigation Agent interpretation trigger**.
+
+The initial event set is:
+
+| Event | Meaning | Triggers Investigation Agent LLM? |
+|---|---|---:|
+| INVESTIGATION_STARTED | A new invocation-scoped Investigation is beginning; carries its identity, conversation thread, and objective. | Yes — generate initial Questions. |
+| AGENT_DECISION_RECORDED | The Main Agent selected an action and recorded its concise operational rationale. | No. |
+| CAPABILITY_ATTEMPT_STARTED | A selected capability has passed pre-execution checks and is actually beginning execution. | No. |
+| CAPABILITY_ATTEMPT_ANALYZED | The capability's outcome has been processed into a bounded ObservationRecord and linked result/evidence references. | Yes. |
+| DECISION_BLOCKED | A selected action was prevented from executing; no execution attempt is created. | Yes. |
+| AGENTIC_LOOP_TERMINATED | The Main Agent's loop has reached a terminal outcome. | Yes — final Investigation assessment. |
+
+These event names and trigger choices are the agreed initial set. The exact typed payload schemas, envelope fields, event sequencing, and batching/coalescing behavior remain to be defined in the event-model implementation slice.
+
+**Section 15 constraints applied to the event contract:**
+
+- Section 15.3: each event belongs to one invocation-scoped Investigation and must carry its investigation_id; thread_id remains a separate conversation identifier.
+- Sections 15.4–15.5: decision events must preserve every actual Main-Agent capability-selection decision and its concise operational rationale, not only exceptional decisions.
+- Section 15.6: a new Agent-selected retry or alternative action is a new decision. Its event must not be represented as another attempt under the previous decision.
+- Section 15.7: CAPABILITY_ATTEMPT_STARTED is emitted only at the actual execution boundary. A pre-execution block is represented by DECISION_BLOCKED and has no attempt identifier.
+- Section 15.18: loop termination is an input to final Investigation assessment, not proof that the Investigation is COMPLETED.
+- Section 15.20: capability-result events carry EvidenceRecord references such as evidence_id; they do not duplicate the EvidenceStore's source material.
+- Section 15.23: the Investigation Agent's handling of INVESTIGATION_STARTED includes LLM-proposed initial Questions, followed by deterministic aggregate construction and validation.
+
+**Relationship to the existing Agentic Loop records:**
+
+The event contract should reuse or reference the existing AgenticLoopDecision, ToolResultRecord, and ObservationRecord information where appropriate. It must not conflate their existing sequence fields with a new event sequence or assume that a tool-result sequence is a durable Action History identifier. Stable decision/attempt identifiers and event-envelope sequencing must be specified explicitly in the event-model slice.
+
+**The six events do not replace Action History or Investigation State.** Events communicate what happened; Action History preserves the decision-and-execution record; Investigation State represents the current interpreted progress. The Investigation Agent consumes events and emits update proposals, which the deterministic state boundary validates and applies.
+
+### 19.9 Existing Investigation domain models and new event models
+
+The initial Investigation domain models are located at:
+
+- agents/terminal/agentic_loop/investigator/investigation_models.py
+- agents/terminal/agentic_loop/investigator/test_investigation_models.py
+
+These files remain the domain-model foundation agreed in Section 15.22. They define the Investigation aggregate, Question and Finding entities, statuses, identifiers, and aggregate-local relationship validation.
+
+The event contract is a separate model concern:
+
+- **Investigation domain models** represent current authoritative investigation state.
+- **Event models** represent immutable facts published by the Main Agent/runtime.
+- **Investigation update proposals** represent the Investigation Agent's suggested changes after LLM interpretation.
+- **The deterministic state boundary** validates and applies accepted proposals to the Investigation aggregate.
+
+Event models must not replace or be folded into the Investigation aggregate. Likewise, the event stream is not itself the durable Action History. It supplies structured facts from which Action History can be maintained and Investigation State can be interpreted.
+
+The event-model patch should be added alongside the existing domain models within the investigator package, rather than creating a second or competing Investigation model. The exact module name and payload classes will be chosen in that implementation slice.
+
+### 19.10 Main Agent loop and event-publishing boundary
+
+The user's clarification establishes the **LangGraph implementation as the single authoritative Main Agent loop** for this architecture. The graph was intentionally made the main loop while complex execution remains outside the current scope and is reserved for a separate design.
+
+The earlier description of `agentic_loop_runner.py` as a second, alternative execution path was incorrect for the project architecture and must not guide the event design. The presence of helper/runner code in the repository does not establish a second main loop or authorize a parallel orchestration design.
+
+Accordingly:
+
+- `runtime_graph.py` and its Agentic Loop nodes are the source of truth for Main Agent orchestration.
+- The six accepted Investigation events are designed for this LangGraph loop.
+- Event contract types and reusable event-construction/publishing helpers may live in the `investigator` package, but integration must follow the LangGraph lifecycle and its actual node/operation boundaries.
+- Do not introduce or optimize a separate standalone main-loop path as part of this work.
+- Complex execution and its separate architecture remain explicitly deferred. Do not alter, implement, or infer its handoff semantics while implementing the Investigation Agent event contract.
+
+The first event-model slice is deliberately independent of graph wiring. It defines the event envelope, typed payloads, identifiers, and batch-order validation. The subsequent integration slice will publish those events from the authoritative LangGraph loop.

@@ -90,7 +90,9 @@ class InvestigationFinding(BaseModel):
 
     @field_validator("question_ids", "related_finding_ids", mode="before")
     @classmethod
-    def validate_uuid_references(cls, values: list[object]) -> list[str]:
+    def validate_uuid_references(cls, values: object) -> list[str]:
+        if not isinstance(values, (list, tuple)):
+            raise ValueError("UUID references must be provided as a list.")
         normalized = [_normalize_uuid(value) for value in values]
         if len(normalized) != len(set(normalized)):
             raise ValueError("UUID reference lists must not contain duplicates.")

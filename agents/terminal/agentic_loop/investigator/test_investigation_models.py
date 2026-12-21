@@ -228,6 +228,21 @@ def test_invalid_entity_identifiers_are_rejected():
     with pytest.raises(ValidationError, match="valid UUID"):
         _investigation(investigation_id="not-a-uuid")
 
+def test_uuid_reference_fields_reject_none_with_validation_error():
+    message = "UUID references must be provided as a list"
+
+    with pytest.raises(ValidationError, match=message):
+        InvestigationFinding(
+            content="A finding",
+            question_ids=None,
+        )
+
+    with pytest.raises(ValidationError, match=message):
+        InvestigationFinding(
+            content="A finding",
+            question_ids=[str(uuid4())],
+            related_finding_ids=None,
+        )
 
 def test_duplicate_question_references_are_rejected():
     question_id = str(uuid4())

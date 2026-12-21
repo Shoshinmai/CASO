@@ -3,19 +3,38 @@ from typing import Annotated, Any, Literal, Optional, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
-from agents.terminal.agentic_loop.agentic_loop_critic_models import CriticConsultationState
-from agents.terminal.agentic_loop.agentic_loop_models import AgenticLoopDecision, AgenticLoopResult
+from agents.terminal.agentic_loop.agentic_loop_critic_models import (
+    CriticConsultationState,
+)
+from agents.terminal.agentic_loop.agentic_loop_models import (
+    AgenticLoopDecision,
+    AgenticLoopResult,
+)
+
+from agents.terminal.agentic_loop.events.event_models import InvestigationEvent
 from agents.terminal.critics.integration import CriticRuntimeEvent
 from agents.terminal.critics.models import CriticOutput
-from agents.terminal.models import ActiveTaskMemory, ArtifactReference, EphemeralExecutionState, ExecutionMemory, ObservationInput, PersistentMemory, PlanningOutput, TaskContext, ThreadMemory
-from agents.terminal.observer.agentic_loop_observation_models import ObservationRecord, ToolResultRecord
+from agents.terminal.models import (
+    ActiveTaskMemory,
+    ArtifactReference,
+    EphemeralExecutionState,
+    ExecutionMemory,
+    ObservationInput,
+    PersistentMemory,
+    PlanningOutput,
+    TaskContext,
+    ThreadMemory,
+)
+from agents.terminal.observer.agentic_loop_observation_models import (
+    ObservationRecord,
+    ToolResultRecord,
+)
 from agents.terminal.output.models import AgentOutput
 from agents.terminal.result_processing.models import RuntimeProcessingResult
 from agents.terminal.runtime.models import RuntimeState
 from agents.terminal.runtime.plan_execution_outcome import PlanExecutionOutcome
 from agents.terminal.task_executor.models import ExecutionWorkflow
 from agents.terminal.task_plan.models import TaskPlan
-
 
 
 class TerminalState(TypedDict):
@@ -34,10 +53,10 @@ class TerminalState(TypedDict):
 
     thread_memory: ThreadMemory
 
-    persistent_memory: PersistentMemory 
+    persistent_memory: PersistentMemory
 
     ephemeral_execution_state: EphemeralExecutionState
-    
+
     runtime_state: RuntimeState
 
     # Agentic-loop state is task-scoped. Observations are factual records;
@@ -54,30 +73,43 @@ class TerminalState(TypedDict):
     agentic_loop_critic_responses_received: int
     agentic_loop_result: AgenticLoopResult | None
 
+    # ==========================================================
+    # INVESTIGATION EVENT STATE
+    # ==========================================================
+
+    # One Investigation belongs to one Agentic Loop invocation.
+    agentic_loop_investigation_id: str
+
+    # Invocation-scoped event log.
+    agentic_loop_investigation_events: list[InvestigationEvent]
+
+    # Identity and sequence of the latest Main-Agent decision.
+    agentic_loop_current_decision_id: str | None
+    agentic_loop_current_decision_sequence: int
+
     concurrent_execution: bool
-    
+
     task_plan: TaskPlan | None
-    
+
     plan_execution_outcome: PlanExecutionOutcome | None
-    
+
     execution_workflow: ExecutionWorkflow | None
-    
+
     critic_runtime_event: CriticRuntimeEvent | None
-    
+
     critic_output: CriticOutput | None
-    
+
     critic_rejection: list[str] | None
-    
+
     agent_output: AgentOutput | None
 
     workspace: str | None
-    
+
     # ==========================================================
     # GRAPH / TOOL PROTOCOL
     # ==========================================================
 
     messages: Annotated[list[AnyMessage], add_messages]
-
 
     # ==========================================================
     # LEGACY EXECUTION FIELDS
@@ -117,7 +149,7 @@ class TerminalState(TypedDict):
     raw_observation: str
 
     observation_input: ObservationInput | None
-    
+
     runtime_processing_result: RuntimeProcessingResult | None
 
     artifact_ids: list[str]

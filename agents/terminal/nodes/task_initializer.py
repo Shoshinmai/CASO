@@ -1,7 +1,14 @@
+from uuid import uuid4
 from langchain_core.runnables import RunnableConfig
 from pathlib import Path
 
-from agents.terminal.agentic_loop.agentic_loop_critic_models import CriticConsultationState
+from agents.terminal.agentic_loop.agentic_loop_critic_models import (
+    CriticConsultationState,
+)
+from agents.terminal.agentic_loop.events.event_models import InvestigationStartedEvent
+from agents.terminal.agentic_loop.events.event_publisher import (
+    append_investigation_event,
+)
 from agents.terminal.state import TerminalState
 from agents.terminal.models import (
     ActiveTaskMemory,
@@ -12,7 +19,6 @@ from agents.terminal.models import (
     ThreadMemory,
 )
 from agents.terminal.runtime.models import RuntimeState
-
 
 
 # async def task_initializer_node(
@@ -54,6 +60,26 @@ def task_initializer_node(
         thread_id=str(thread_id),
     )
 
+    # ==========================================================
+    # INVESTIGATION INITIALIZATION
+    # ==========================================================
+
+    # One invocation owns one Investigation.
+    investigation_id = str(uuid4())
+
+    # The first event establishes the beginning of this investigation.
+    investigation_started_event = InvestigationStartedEvent(
+        investigation_id=investigation_id,
+        event_sequence=1,
+        thread_id=str(thread_id),
+        objective=goal,
+    )
+
+    investigation_events = append_investigation_event(
+        events=[],
+        event=investigation_started_event,
+    )
+
     # Resolve workspace root - never use goal text as fallback
     workspace = _resolve_workspace_root(state)
 
@@ -85,6 +111,12 @@ def task_initializer_node(
         "agentic_loop_critic_active": False,
         "agentic_loop_critic_responses_received": 0,
         "agentic_loop_result": None,
+        # Investigation identity and event stream.
+        "agentic_loop_investigation_id": investigation_id,
+        "agentic_loop_investigation_events": investigation_events,
+        # Main-Agent decision tracking.
+        "agentic_loop_current_decision_id": None,
+        "agentic_loop_current_decision_sequence": 0,
         "concurrent_execution": True,
         "persistent_memory": PersistentMemory(),
         "ephemeral_execution_state": EphemeralExecutionState(),

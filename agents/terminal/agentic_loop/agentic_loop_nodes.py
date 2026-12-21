@@ -1,4 +1,5 @@
 from __future__ import annotations
+from uuid import uuid4
 
 from agents.terminal.agentic_loop.agentic_loop_critic_models import (
     CriticConsultationState,
@@ -20,6 +21,8 @@ from agents.terminal.agentic_loop.agentic_loop_operations import (
     repeated_action_observation,
     should_block_repeated_action,
 )
+from agents.terminal.agentic_loop.events.event_models import AgentDecisionRecordedEvent
+from agents.terminal.agentic_loop.events.event_publisher import append_investigation_event, next_event_sequence
 from agents.terminal.observer.agentic_loop_observation_models import ObservationRecord
 from agents.terminal.output.models import AgentOutput, OutputType
 from agents.terminal.state import TerminalState
@@ -48,6 +51,7 @@ def _goal(state: TerminalState) -> str:
         raise ValueError("Agentic-loop graph node requires the original task goal.")
     return goal.strip()
 
+
 def _thread_id(state: TerminalState) -> str:
     task = state.get("task")
 
@@ -57,9 +61,7 @@ def _thread_id(state: TerminalState) -> str:
         value = getattr(task, "thread_id", None)
 
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            "Agentic-loop graph node requires the task thread_id."
-        )
+        raise ValueError("Agentic-loop graph node requires the task thread_id.")
 
     return value.strip()
 
@@ -88,11 +90,46 @@ async def agentic_loop_decision_node(state: TerminalState) -> dict:
         )
         return {"agentic_loop_result": result}
 
+    # ==========================================================
+    # RECORD MAIN-AGENT DECISION EVENT
+    # ==========================================================
+
+    investigation_id = state.get("agentic_loop_investigation_id")
+
+    if not investigation_id:
+        raise ValueError(
+            "Agentic-loop decision node requires an initialized " "investigation_id."
+        )
+
+    # Each successful Main-Agent decision receives its own identity.
+    decision_sequence = state.get("agentic_loop_decisions_made", 0) + 1
+
+    decision_id = str(uuid4())
+
+    # Retrieve the current invocation-scoped event log.
+    events = list(state.get("agentic_loop_investigation_events") or [])
+
+    # Construct the decision event.
+    decision_event = AgentDecisionRecordedEvent(
+        investigation_id=investigation_id,
+        event_sequence=next_event_sequence(events),
+        decision_id=decision_id,
+        decision_sequence=decision_sequence,
+        decision=decision,
+    )
+
+    # Append the event without mutating the previous event list.
+    updated_events = append_investigation_event(
+        events=events,
+        event=decision_event,
+    )
+
     return {
         "agentic_loop_decision": decision,
-        "agentic_loop_decisions_made": (
-            state.get("agentic_loop_decisions_made", 0) + 1
-        ),
+        "agentic_loop_decisions_made": decision_sequence,
+        "agentic_loop_current_decision_id": decision_id,
+        "agentic_loop_current_decision_sequence": decision_sequence,
+        "agentic_loop_investigation_events": updated_events,
         "agentic_loop_result": None,
     }
 

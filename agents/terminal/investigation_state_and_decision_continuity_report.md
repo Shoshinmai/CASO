@@ -1511,8 +1511,8 @@ The minimum Investigation, Question, and Finding fields and their internal relat
 
 The patch scope is defined in Section 15.22:
 
-- Add the dedicated domain models in `agents/terminal/agentic_loop/investigation_models.py`.
-- Add focused validation tests in `agents/terminal/agentic_loop/test_investigation_models.py`.
+- Add the dedicated domain models in `agents/terminal/agentic_loop/investigator/investigation_models.py`.
+- Add focused validation tests in `agents/terminal/agentic_loop/investigator/test_investigation_models.py`.
 - Keep this slice independent of runtime wiring, persistence, prompts, Action History, and Working Context.
 
 After the patch is applied, run the focused tests, review any failures, and update this report with the actual implementation/test status. Runtime integration follows in a separate slice.
@@ -1772,8 +1772,8 @@ Following agreement on the six-field Investigation model and the requirement for
 
 **Files in the patch:**
 
-- Add `agents/terminal/agentic_loop/investigation_models.py`.
-- Add `agents/terminal/agentic_loop/test_investigation_models.py`.
+- Add `agents/terminal/agentic_loop/investigator/investigation_models.py`.
+- Add `agents/terminal/agentic_loop/investigator/test_investigation_models.py`.
 
 **Domain types in scope:**
 
@@ -1808,7 +1808,7 @@ No changes to `TerminalState`, standalone runner, graph nodes, prompts, persiste
 
 The user reports that the original two-file domain-model patch and the supplemental UUID-reference input guard have been applied to their working tree, and that the focused test suite now reports **22 passed**.
 
-The latest GitHub branch snapshot available during this review did not contain `agents/terminal/agentic_loop/investigation_models.py` or `test_investigation_models.py`. Therefore, the applied source files and the 22-test result are recorded as user-reported; they have not been independently rerun from the remote branch in this review.
+The latest GitHub branch snapshot available during this review did not contain `agents/terminal/agentic_loop/investigator/investigation_models.py` or `test_investigation_models.py`. Therefore, the applied source files and the 22-test result are recorded as user-reported; they have not been independently rerun from the remote branch in this review.
 
 **Review limitation for runtime integration:** Pydantic aggregate validation runs when the Investigation is constructed or explicitly revalidated. Direct mutation of nested lists (for example, appending a Finding with an invalid Question reference) bypasses the aggregate validator. Runtime integration must therefore use validated aggregate updates or reconstruct/revalidate the aggregate rather than mutating relationship lists unchecked.
 
@@ -2153,6 +2153,71 @@ The new architecture refines its placement:
 - The deterministic domain layer constructs and validates the Investigation aggregate.
 - During the run, subsequent events allow the Investigation Agent to propose additional Questions, refine the investigation's interpretation, and update Findings/statuses as evidence and outcomes accumulate.
 - The initial Question set is therefore a starting state maintained by a continuing companion, not a static plan that the Main Agent is expected to maintain by itself.
+
+
+### 19.8 Agreed initial event set and interpretation triggers
+
+The user reviewed and accepted the proposed six-event initial contract, including **DECISION_BLOCKED as an Investigation Agent interpretation trigger**.
+
+The initial event set is:
+
+| Event | Meaning | Triggers Investigation Agent LLM? |
+|---|---|---:|
+| INVESTIGATION_STARTED | A new invocation-scoped Investigation is beginning; carries its identity, conversation thread, and objective. | Yes — generate initial Questions. |
+| AGENT_DECISION_RECORDED | The Main Agent selected an action and recorded its concise operational rationale. | No. |
+| CAPABILITY_ATTEMPT_STARTED | A selected capability has passed pre-execution checks and is actually beginning execution. | No. |
+| CAPABILITY_ATTEMPT_ANALYZED | The capability's outcome has been processed into a bounded ObservationRecord and linked result/evidence references. | Yes. |
+| DECISION_BLOCKED | A selected action was prevented from executing; no execution attempt is created. | Yes. |
+| AGENTIC_LOOP_TERMINATED | The Main Agent's loop has reached a terminal outcome. | Yes — final Investigation assessment. |
+
+These event names and trigger choices are the agreed initial set. The exact typed payload schemas, envelope fields, event sequencing, and batching/coalescing behavior remain to be defined in the event-model implementation slice.
+
+**Section 15 constraints applied to the event contract:**
+
+- Section 15.3: each event belongs to one invocation-scoped Investigation and must carry its investigation_id; thread_id remains a separate conversation identifier.
+- Sections 15.4–15.5: decision events must preserve every actual Main-Agent capability-selection decision and its concise operational rationale, not only exceptional decisions.
+- Section 15.6: a new Agent-selected retry or alternative action is a new decision. Its event must not be represented as another attempt under the previous decision.
+- Section 15.7: CAPABILITY_ATTEMPT_STARTED is emitted only at the actual execution boundary. A pre-execution block is represented by DECISION_BLOCKED and has no attempt identifier.
+- Section 15.18: loop termination is an input to final Investigation assessment, not proof that the Investigation is COMPLETED.
+- Section 15.20: capability-result events carry EvidenceRecord references such as evidence_id; they do not duplicate the EvidenceStore's source material.
+- Section 15.23: the Investigation Agent's handling of INVESTIGATION_STARTED includes LLM-proposed initial Questions, followed by deterministic aggregate construction and validation.
+
+**Relationship to the existing Agentic Loop records:**
+
+The event contract should reuse or reference the existing AgenticLoopDecision, ToolResultRecord, and ObservationRecord information where appropriate. It must not conflate their existing sequence fields with a new event sequence or assume that a tool-result sequence is a durable Action History identifier. Stable decision/attempt identifiers and event-envelope sequencing must be specified explicitly in the event-model slice.
+
+**The six events do not replace Action History or Investigation State.** Events communicate what happened; Action History preserves the decision-and-execution record; Investigation State represents the current interpreted progress. The Investigation Agent consumes events and emits update proposals, which the deterministic state boundary validates and applies.
+
+### 19.9 Existing Investigation domain models and new event models
+
+The initial Investigation domain models are located at:
+
+- agents/terminal/agentic_loop/investigator/investigation_models.py
+- agents/terminal/agentic_loop/investigator/test_investigation_models.py
+
+These files remain the domain-model foundation agreed in Section 15.22. They define the Investigation aggregate, Question and Finding entities, statuses, identifiers, and aggregate-local relationship validation.
+
+The event contract is a separate model concern:
+
+- **Investigation domain models** represent current authoritative investigation state.
+- **Event models** represent immutable facts published by the Main Agent/runtime.
+- **Investigation update proposals** represent the Investigation Agent's suggested changes after LLM interpretation.
+- **The deterministic state boundary** validates and applies accepted proposals to the Investigation aggregate.
+
+Event models must not replace or be folded into the Investigation aggregate. Likewise, the event stream is not itself the durable Action History. It supplies structured facts from which Action History can be maintained and Investigation State can be interpreted.
+
+The event-model patch should be added alongside the existing domain models within the investigator package, rather than creating a second or competing Investigation model. The exact module name and payload classes will be chosen in that implementation slice.
+
+### 19.10 Runtime execution paths relevant to event publishing
+
+Source inspection identified two ways the Agentic Loop is currently implemented:
+
+1. **LangGraph graph path:** runtime_graph.py wires task_initializer to the Agentic Loop graph nodes in agentic_loop_nodes.py. This is the path currently connected to the compiled runtime_graph.
+2. **Standalone runner path:** agentic_loop_runner.py exposes run_agentic_loop(), which runs its own Python while loop and calls shared operations directly. It is a separate callable implementation; it is not the node sequence wired into runtime_graph.py.
+
+These are not two agents and are not executed simultaneously by the current graph. They are two orchestration implementations around shared operations such as decide_next_action(), execute_selected_capability(), analyze_capability_result(), and consult_critic_once().
+
+Event publication should therefore be placed in reusable event-publishing operations and at the necessary orchestration boundaries, rather than being implemented only inside LangGraph node functions. This will allow both implementations to emit the same event contract if/when both are used. The initial integration should target the currently active graph path while keeping shared operation boundaries reusable; standalone integration should be covered when that runner is brought into the event-enabled execution contract.
 
 ### 19.7 Current design status and implementation boundary
 

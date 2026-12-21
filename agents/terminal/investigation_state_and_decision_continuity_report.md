@@ -2164,17 +2164,30 @@ The new architecture refines its placement:
 - It uses LLM-assisted semantic interpretation to propose updates to the Investigation State.
 - Deterministic validation/application remains responsible for authoritative state integrity.
 - Initial Question generation is part of the Investigation Agent's startup responsibility.
+- The user selected explicit runtime/event-policy interpretation triggers (Case B), with the accepted six-event set recorded in Section 19.8.
+- The LangGraph implementation is the single authoritative Main Agent loop. Complex execution remains deferred to the user's separate design.
+
+**Implemented in the current branch and reviewed at source level (Slice 2A):**
+- Typed event models are present in `agents/terminal/agentic_loop/events/event_models.py`.
+- Event-log append and sequence helpers are present in `agents/terminal/agentic_loop/events/event_publisher.py`.
+- `TerminalState` contains the invocation-scoped Investigation ID and event log, plus the current Main-Agent decision ID and decision sequence.
+- `task_initializer_node()` creates an invocation-scoped Investigation ID and appends `INVESTIGATION_STARTED` as event sequence 1.
+- `agentic_loop_decision_node()` appends `AGENT_DECISION_RECORDED` after each successful structured Main-Agent decision, assigning a decision ID and decision sequence.
+- Focused event-model tests are present in `agents/terminal/agentic_loop/investigator/test_event_models.py`; event-publisher tests are present in `agents/terminal/agentic_loop/events/test_event_publisher.py`.
+
+The user reports that the focused event tests pass. The full Terminal Agent test suite was not run for this slice, by deliberate scope choice. The source changes were inspected in the current branch, but the tests were not independently executed during this review.
 
 **Still open:**
-- Exact typed payload schemas, event-envelope fields, and batching/coalescing rules.
-- Event ordering, delivery guarantees, and idempotency.
+- Runtime publication of the remaining four accepted events.
+- Event batching/coalescing and delivery guarantees for the concurrent Investigation Agent consumer.
+- Idempotency and recovery behavior when events are delivered more than once or a consumer fails.
 - The exact ownership/API of the Investigation State Manager.
 - Concurrency control and update conflict handling.
 - Freshness/synchronization requirements before Main-Agent decisions.
 - Failure recovery, shutdown, and finalization behavior.
 - How observations, Action History records, and EvidenceRecord references are projected into the Investigation Agent's bounded context.
 
-**Implementation status:** No companion-agent runtime, event bus/queue, event schema, state manager, prompt, or graph wiring is implemented by this report amendment. The next implementation slice should define the minimal typed event envelope and payload contracts, event identity/sequence rules, and focused tests before event publication and concurrent-worker wiring.
+**Implementation status:** The event schema/publisher foundation and the first two LangGraph event publications are implemented. The concurrent Investigation Agent worker, event dispatch/queue, Investigation aggregate initialization, update proposals, and authoritative state application are not yet implemented.
 
 ### 19.8 Agreed initial event set and interpretation triggers
 
@@ -2191,7 +2204,7 @@ The initial event set is:
 | DECISION_BLOCKED | A selected action was prevented from executing; no execution attempt is created. | Yes. |
 | AGENTIC_LOOP_TERMINATED | The Main Agent's loop has reached a terminal outcome. | Yes — final Investigation assessment. |
 
-These event names and trigger choices are the agreed initial set. The exact typed payload schemas, envelope fields, event sequencing, and batching/coalescing behavior remain to be defined in the event-model implementation slice.
+These event names and trigger choices are the agreed initial set. Typed payload/envelope models and event-batch validation are now defined in `agents/terminal/agentic_loop/events/event_models.py`. Runtime publication of the four capability/termination events and batching/coalescing behavior for the concurrent consumer remain to be implemented.
 
 **Section 15 constraints applied to the event contract:**
 
@@ -2213,8 +2226,8 @@ The event contract should reuse or reference the existing AgenticLoopDecision, T
 
 The initial Investigation domain models are located at:
 
-- agents/terminal/agentic_loop/investigator/investigation_models.py
-- agents/terminal/agentic_loop/investigator/test_investigation_models.py
+- `agents/terminal/agentic_loop/investigator/investigation_models.py`
+- `agents/terminal/agentic_loop/investigator/test_investigation_models.py`
 
 These files remain the domain-model foundation agreed in Section 15.22. They define the Investigation aggregate, Question and Finding entities, statuses, identifiers, and aggregate-local relationship validation.
 
@@ -2227,7 +2240,13 @@ The event contract is a separate model concern:
 
 Event models must not replace or be folded into the Investigation aggregate. Likewise, the event stream is not itself the durable Action History. It supplies structured facts from which Action History can be maintained and Investigation State can be interpreted.
 
-The event-model patch should be added alongside the existing domain models within the investigator package, rather than creating a second or competing Investigation model. The exact module name and payload classes will be chosen in that implementation slice.
+The current package separation is:
+
+- Investigation domain models remain in `agents/terminal/agentic_loop/investigator/investigation_models.py`.
+- Event payload/envelope models live in the sibling package `agents/terminal/agentic_loop/events/event_models.py`.
+- Event-log append and sequence helpers live in `agents/terminal/agentic_loop/events/event_publisher.py`.
+
+This separation is intentional: the `investigator` package owns the domain representation of current investigative progress, while the `events` package defines immutable runtime facts and event-log operations. Do not create a duplicate Investigation aggregate inside the event package.
 
 ### 19.10 Main Agent loop and event-publishing boundary
 
@@ -2239,8 +2258,52 @@ Accordingly:
 
 - `runtime_graph.py` and its Agentic Loop nodes are the source of truth for Main Agent orchestration.
 - The six accepted Investigation events are designed for this LangGraph loop.
-- Event contract types and reusable event-construction/publishing helpers may live in the `investigator` package, but integration must follow the LangGraph lifecycle and its actual node/operation boundaries.
+- Event contract types and reusable event-construction/publishing helpers live in the sibling `events` package; integration follows the LangGraph lifecycle and its actual node/operation boundaries.
 - Do not introduce or optimize a separate standalone main-loop path as part of this work.
 - Complex execution and its separate architecture remain explicitly deferred. Do not alter, implement, or infer its handoff semantics while implementing the Investigation Agent event contract.
 
-The first event-model slice is deliberately independent of graph wiring. It defines the event envelope, typed payloads, identifiers, and batch-order validation. The subsequent integration slice will publish those events from the authoritative LangGraph loop.
+The event-model foundation is in place and remains separate from graph wiring. Slice 2A then connected only `INVESTIGATION_STARTED` and `AGENT_DECISION_RECORDED` to the authoritative LangGraph loop. The next slice should instrument the capability lifecycle and terminal boundary without introducing the Investigation Agent consumer yet.
+
+
+### 19.11 Slice 2A review: initial LangGraph event publication
+
+This review covers the first runtime integration slice after the event-model and event-publisher foundation.
+
+**Source-level verification:**
+
+1. `agents/terminal/state.py` imports the event union from `agents.terminal.agentic_loop.events.event_models` and declares:
+   - `agentic_loop_investigation_id`;
+   - `agentic_loop_investigation_events`;
+   - `agentic_loop_current_decision_id`;
+   - `agentic_loop_current_decision_sequence`.
+
+2. `agents/terminal/nodes/task_initializer.py`:
+   - creates a new UUID-style Investigation ID for the invocation;
+   - constructs `InvestigationStartedEvent` with the current `thread_id` and original objective;
+   - initializes the event log with that event at sequence 1;
+   - resets the current decision identity/sequence.
+
+3. `agents/terminal/agentic_loop/agentic_loop_nodes.py`:
+   - publishes a decision event after `decide_next_action()` returns a valid structured decision;
+   - creates a new `decision_id` for each successful decision;
+   - increments the decision sequence from the existing decision counter;
+   - assigns the next event sequence from the event log;
+   - returns the updated event log and current decision identity in the LangGraph state update.
+
+4. `agents/terminal/agentic_loop/events/event_publisher.py`:
+   - returns a new event list rather than mutating the existing list;
+   - enforces a single Investigation ID within the append operation;
+   - rejects duplicate event IDs;
+   - enforces contiguous sequence allocation for the complete event log.
+
+**Tests and verification boundary:**
+
+The repository contains focused event-model tests at `agents/terminal/agentic_loop/investigator/test_event_models.py` and event-publisher tests at `agents/terminal/agentic_loop/events/test_event_publisher.py`. The user reports that the event tests pass. The full Terminal Agent suite was intentionally not run for this slice. There are not yet dedicated node-level integration tests proving that `task_initializer_node()` and `agentic_loop_decision_node()` publish the expected events when executed through the graph. Those should be added as integration coverage when the event-publishing lifecycle is extended.
+
+**Known limitation retained for a later slice:**
+
+`AgentDecisionRecordedEvent` supports `question_ids`, but the current LangGraph decision node does not populate them. The Investigation aggregate and initial Question generation are not yet wired into runtime state. Therefore, decision-to-question associations remain empty/unavailable at this stage; this is not treated as evidence that a decision is unrelated to a question. The association should be supplied once Investigation initialization and the relevant decision-context contract are integrated.
+
+**Slice 2A status: USER REPORTS FOCUSED EVENT TESTS PASS; SOURCE CHANGES VERIFIED IN THE CURRENT BRANCH.**
+
+The slice is complete for its deliberately narrow scope: the LangGraph loop now records investigation start and successful Main-Agent decisions. Capability-start, blocked-decision, analyzed-result, and loop-termination events remain for the next runtime instrumentation slice.

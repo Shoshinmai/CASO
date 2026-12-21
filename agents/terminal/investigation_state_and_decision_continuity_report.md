@@ -2178,7 +2178,7 @@ The new architecture refines its placement:
 The user reports that the focused event tests pass. The full Terminal Agent test suite was not run for this slice, by deliberate scope choice. The source changes were inspected in the current branch, but the tests were not independently executed during this review.
 
 **Still open:**
-- Runtime publication of the remaining four accepted events.
+- Runtime publication of `CAPABILITY_ATTEMPT_ANALYZED` and `AGENTIC_LOOP_TERMINATED`; the two capability-start/block events are now present in the capability node.
 - Event batching/coalescing and delivery guarantees for the concurrent Investigation Agent consumer.
 - Idempotency and recovery behavior when events are delivered more than once or a consumer fails.
 - The exact ownership/API of the Investigation State Manager.
@@ -2187,7 +2187,7 @@ The user reports that the focused event tests pass. The full Terminal Agent test
 - Failure recovery, shutdown, and finalization behavior.
 - How observations, Action History records, and EvidenceRecord references are projected into the Investigation Agent's bounded context.
 
-**Implementation status:** The event schema/publisher foundation and the first two LangGraph event publications are implemented. The concurrent Investigation Agent worker, event dispatch/queue, Investigation aggregate initialization, update proposals, and authoritative state application are not yet implemented.
+**Implementation status:** The event schema/publisher foundation, the first two LangGraph event publications, and capability-start/pre-execution-block event recording are present in the current branch. Analyzed-result and loop-termination publication, the concurrent Investigation Agent worker, event dispatch/queue, Investigation aggregate initialization, update proposals, and authoritative state application are not yet implemented.
 
 ### 19.8 Agreed initial event set and interpretation triggers
 
@@ -2307,3 +2307,46 @@ The repository contains focused event-model tests at `agents/terminal/agentic_lo
 **Slice 2A status: USER REPORTS FOCUSED EVENT TESTS PASS; SOURCE CHANGES VERIFIED IN THE CURRENT BRANCH.**
 
 The slice is complete for its deliberately narrow scope: the LangGraph loop now records investigation start and successful Main-Agent decisions. Capability-start, blocked-decision, analyzed-result, and loop-termination events remain for the next runtime instrumentation slice.
+
+
+### 19.12 Slice 2B review: capability start and blocked-decision instrumentation
+
+The user reports that the focused tests for Slice 2B pass. The current GitHub branch was inspected at source level. The full Terminal Agent suite was not requested and was not run during this review.
+
+**Verified in the current branch:**
+
+1. `TerminalState` now declares:
+   - `agentic_loop_attempts_made`;
+   - `agentic_loop_pending_decision_id`;
+   - `agentic_loop_pending_attempt_id`;
+   - `agentic_loop_pending_attempt_sequence`.
+
+2. `task_initializer_node()` resets these fields for each invocation.
+
+3. `execute_selected_capability()` accepts an `on_attempt_started` callback. It invokes the callback after capability lookup and entry into the workspace scope, immediately before `capability.ainvoke()`. It distinguishes:
+   - a capability that actually started and raised an exception;
+   - a capability that returned a result;
+   - a pre-execution failure where no attempt started.
+
+4. `agentic_loop_capability_node()`:
+   - emits `DECISION_BLOCKED` for the repeated-action guard;
+   - creates a stable attempt ID and attempt sequence for a candidate execution;
+   - creates `CAPABILITY_ATTEMPT_STARTED` from the execution-boundary callback;
+   - appends that start event to the invocation event log after the shared capability operation returns;
+   - increments the attempt counter only when the callback ran;
+   - emits `DECISION_BLOCKED` when capability lookup or runtime preparation prevents execution;
+   - retains the decision/attempt links for the pending analyzer stage after a real attempt.
+
+**Review findings / remaining issues:**
+
+1. **The analyzer node has not yet been updated in the current branch snapshot.** Its current implementation still only replaces the provisional ObservationRecord and clears `agentic_loop_pending_tool_result` and `agentic_loop_pending_tool_result_sequence`. It does not append `CAPABILITY_ATTEMPT_ANALYZED`, and it does not clear `agentic_loop_pending_decision_id`, `agentic_loop_pending_attempt_id`, or `agentic_loop_pending_attempt_sequence`. Therefore Slice 2B is not complete end-to-end in the branch snapshot available for review. The next corrective patch must add the analyzed event and clear all pending attempt metadata at that boundary.
+
+2. **The new callback test file is not present in the current GitHub branch snapshot.** The user reports that the tests pass locally; the added file `agents/terminal/agentic_loop/events/test_capability_attempt_callback.py` could not be inspected remotely. This is a review visibility limitation, not a claim that the user's local test failed.
+
+3. **Attempt-start recording is currently deferred until the capability operation returns.** The callback creates the `CapabilityAttemptStartedEvent` at the correct execution boundary, but the event is appended to the LangGraph state log only after `execute_selected_capability()` returns. This is adequate for the current invocation-local event log, but it does not yet let a concurrent Investigation Agent consume the start event while a long-running capability is still executing. Actual live dispatch will require a publisher/sink that can deliver the event from the callback boundary.
+
+4. **Workspace context cleanup edge case:** `result_was_returned` is set after the `with workspace_scope(...)` block exits. If `capability.ainvoke()` returns successfully but the workspace context manager's exit logic raises, the code classifies the result as an execution exception and does not preserve the returned payload. This is uncommon but is a real boundary ambiguity. Set `result_was_returned = True` and retain `raw_result` immediately after the await, inside the context manager, before its exit can raise; then distinguish cleanup failure from capability failure if that case is explicitly surfaced.
+
+**Test status:** The user reports all focused tests pass. The callback test source is not visible in the current remote branch snapshot, so its coverage cannot be independently assessed here. No full-suite result is claimed.
+
+**Slice 2B status: PARTIALLY VERIFIED; NOT YET COMPLETE IN THE CURRENT BRANCH SNAPSHOT.** Capability-start and pre-execution-block event recording are present. The analyzed-result event is still missing from the analyzer node and pending attempt metadata is not yet cleared there. Correct these before treating the six-event lifecycle as fully instrumented.

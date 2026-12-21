@@ -117,6 +117,11 @@ def task_initializer_node(
         # Main-Agent decision tracking.
         "agentic_loop_current_decision_id": None,
         "agentic_loop_current_decision_sequence": 0,
+        # Capability attempt tracking.
+        "agentic_loop_attempts_made": 0,
+        "agentic_loop_pending_decision_id": None,
+        "agentic_loop_pending_attempt_id": None,
+        "agentic_loop_pending_attempt_sequence": None,
         "concurrent_execution": True,
         "persistent_memory": PersistentMemory(),
         "ephemeral_execution_state": EphemeralExecutionState(),

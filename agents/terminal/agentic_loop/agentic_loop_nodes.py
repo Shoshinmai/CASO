@@ -21,9 +21,9 @@ from agents.terminal.agentic_loop.agentic_loop_operations import (
     repeated_action_observation,
     should_block_repeated_action,
 )
-from agents.terminal.agentic_loop.events.event_models import AgentDecisionRecordedEvent
+from agents.terminal.agentic_loop.events.event_models import AgentDecisionRecordedEvent, CapabilityAttemptStartedEvent, DecisionBlockedEvent
 from agents.terminal.agentic_loop.events.event_publisher import append_investigation_event, next_event_sequence
-from agents.terminal.observer.agentic_loop_observation_models import ObservationRecord
+from agents.terminal.observer.agentic_loop_observation_models import ObservationRecord, ToolExecutionOutcome
 from agents.terminal.output.models import AgentOutput, OutputType
 from agents.terminal.state import TerminalState
 from agents.terminal.tools import TOOLS
@@ -135,25 +135,64 @@ async def agentic_loop_decision_node(state: TerminalState) -> dict:
 
 
 async def agentic_loop_capability_node(state: TerminalState) -> dict:
-    """Execute one capability and retain its source result for analysis."""
+    """Execute one capability and publish its lifecycle events."""
 
     decision = state.get("agentic_loop_decision")
+
     if decision is None or decision.action != AgenticLoopAction.CAPABILITY:
         return {}
 
+    investigation_id = state.get("agentic_loop_investigation_id")
+    decision_id = state.get("agentic_loop_current_decision_id")
+    decision_sequence = state.get(
+        "agentic_loop_current_decision_sequence"
+    )
+
+    if not investigation_id or not decision_id or not decision_sequence:
+        raise ValueError(
+            "Capability execution requires an initialized Investigation "
+            "and Main-Agent decision identity."
+        )
+
     observations = _observations(state)
-    next_sequence = max((record.sequence for record in observations), default=0) + 1
+
+    next_sequence = (
+        max((record.sequence for record in observations), default=0) + 1
+    )
+
+    events = list(
+        state.get("agentic_loop_investigation_events") or []
+    )
+
+    # ==========================================================
+    # PRE-EXECUTION DUPLICATE BLOCK
+    # ==========================================================
 
     if should_block_repeated_action(decision, observations):
+
         observation = repeated_action_observation(
             decision,
             sequence=next_sequence,
         )
 
-        updated_observations = [
-            *observations,
-            observation,
-        ]
+        blocked_event = DecisionBlockedEvent(
+            investigation_id=investigation_id,
+            event_sequence=next_event_sequence(events),
+            decision_id=decision_id,
+            decision_sequence=decision_sequence,
+            capability_name=decision.capability_name,
+            block_reason=(
+                "The repeated-action guard blocked a duplicate "
+                "capability request before execution."
+            ),
+            observation_sequence=observation.sequence,
+            observation=observation.content,
+        )
+
+        events = append_investigation_event(
+            events,
+            blocked_event,
+        )
 
         updated_actions = [
             *_recent_actions(state),
@@ -161,11 +200,57 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
         ]
 
         return {
-            "agentic_loop_observations": updated_observations,
+            "agentic_loop_observations": [
+                *observations,
+                observation,
+            ],
             "agentic_loop_recent_actions": updated_actions,
+
             "agentic_loop_pending_tool_result": None,
             "agentic_loop_pending_tool_result_sequence": None,
+
+            "agentic_loop_pending_decision_id": None,
+            "agentic_loop_pending_attempt_id": None,
+            "agentic_loop_pending_attempt_sequence": None,
+
+            "agentic_loop_investigation_events": events,
         }
+
+    # ==========================================================
+    # PREPARE EXECUTION ATTEMPT
+    # ==========================================================
+
+    attempt_id = str(uuid4())
+
+    attempt_sequence = (
+        state.get("agentic_loop_attempts_made", 0) + 1
+    )
+
+    started_event: CapabilityAttemptStartedEvent | None = None
+
+    def publish_attempt_started() -> None:
+        """Create the attempt-start event at the actual execution boundary."""
+
+        nonlocal started_event
+
+        if started_event is not None:
+            raise RuntimeError(
+                "An execution attempt cannot start more than once "
+                "for one Main-Agent decision."
+            )
+
+        started_event = CapabilityAttemptStartedEvent(
+            investigation_id=investigation_id,
+            event_sequence=next_event_sequence(events),
+            decision_id=decision_id,
+            attempt_id=attempt_id,
+            attempt_sequence=attempt_sequence,
+            capability_name=decision.capability_name or "unknown",
+        )
+
+    # ==========================================================
+    # EXECUTE CAPABILITY
+    # ==========================================================
 
     step = await execute_selected_capability(
         decision,
@@ -175,7 +260,66 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
         goal=_goal(state),
         active_memory=state.get("active_memory"),
         workspace_root=state.get("workspace"),
+        on_attempt_started=publish_attempt_started,
     )
+
+    # ==========================================================
+    # RECORD EXECUTION START OR PRE-EXECUTION BLOCK
+    # ==========================================================
+
+    if started_event is not None:
+
+        if step.tool_result.outcome == ToolExecutionOutcome.NOT_ATTEMPTED:
+            raise RuntimeError(
+                "The execution operation published an attempt-start event "
+                "but returned NOT_ATTEMPTED."
+            )
+
+        events = append_investigation_event(
+            events,
+            started_event,
+        )
+
+        updated_attempts_made = attempt_sequence
+        pending_decision_id = decision_id
+        pending_attempt_id = attempt_id
+        pending_attempt_sequence = attempt_sequence
+
+    else:
+
+        if step.tool_result.outcome != ToolExecutionOutcome.NOT_ATTEMPTED:
+            raise RuntimeError(
+                "The capability returned an execution outcome without "
+                "publishing its attempt-start event."
+            )
+
+        blocked_event = DecisionBlockedEvent(
+            investigation_id=investigation_id,
+            event_sequence=next_event_sequence(events),
+            decision_id=decision_id,
+            decision_sequence=decision_sequence,
+            capability_name=decision.capability_name,
+            block_reason=step.action_summary,
+            observation_sequence=step.observation.sequence,
+            observation=step.observation.content,
+        )
+
+        events = append_investigation_event(
+            events,
+            blocked_event,
+        )
+
+        updated_attempts_made = state.get(
+            "agentic_loop_attempts_made", 0
+        )
+
+        pending_decision_id = None
+        pending_attempt_id = None
+        pending_attempt_sequence = None
+
+    # ==========================================================
+    # UPDATE RUNTIME STATE
+    # ==========================================================
 
     updated_actions = [
         *_recent_actions(state),
@@ -187,14 +331,26 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
 
     return {
         "agentic_loop_tool_results": tool_results,
+
         "agentic_loop_observations": [
             *observations,
             step.observation,
         ],
+
         "agentic_loop_recent_actions": updated_actions,
+
         "active_memory": step.active_memory,
+
         "agentic_loop_pending_tool_result": step.raw_result,
         "agentic_loop_pending_tool_result_sequence": step.tool_result.sequence,
+
+        "agentic_loop_attempts_made": updated_attempts_made,
+
+        "agentic_loop_pending_decision_id": pending_decision_id,
+        "agentic_loop_pending_attempt_id": pending_attempt_id,
+        "agentic_loop_pending_attempt_sequence": pending_attempt_sequence,
+
+        "agentic_loop_investigation_events": events,
     }
 
 

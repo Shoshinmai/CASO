@@ -86,6 +86,20 @@ class TerminalState(TypedDict):
     # Identity and sequence of the latest Main-Agent decision.
     agentic_loop_current_decision_id: str | None
     agentic_loop_current_decision_sequence: int
+    
+    # ==========================================================
+    # CAPABILITY ATTEMPT TRACKING
+    # ==========================================================
+
+    # Number of capabilities that actually began executing.
+    agentic_loop_attempts_made: int
+
+    # Links the pending analyzer result to its originating decision.
+    agentic_loop_pending_decision_id: str | None
+
+    # Identifies the currently pending execution attempt.
+    agentic_loop_pending_attempt_id: str | None
+    agentic_loop_pending_attempt_sequence: int | None
 
     concurrent_execution: bool
 

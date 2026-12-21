@@ -4,7 +4,7 @@ import logging
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -294,7 +294,7 @@ def analyze_capability_result(
                 f"\nEvidence storage error: "
                 f"{tool_result.evidence_storage_error}"
             )
-    
+
     return ObservationRecord(
         sequence=fallback_sequence,
         source=source,
@@ -303,11 +303,7 @@ def analyze_capability_result(
         content=bound_observation(content),
         tool_result_sequence=tool_result_sequence,
         content_truncated=False,
-        evidence_id=(
-            tool_result.evidence_id
-            if tool_result is not None
-            else None
-        ),
+        evidence_id=(tool_result.evidence_id if tool_result is not None else None),
         artifact_id=artifact_id,
     )
 
@@ -438,6 +434,7 @@ async def execute_selected_capability(
     goal: str | None = None,
     active_memory: Any | None = None,
     workspace_root: str | None = None,
+    on_attempt_started: Callable[[], None] | None = None,
 ) -> CapabilityStep:
     """Execute one capability and return its factual observation.
 
@@ -460,6 +457,7 @@ async def execute_selected_capability(
     tool_result: ToolResultRecord
     result_was_returned = False
     raw_result: Any = None
+    attempt_started = False
 
     if capability is None:
         content = (
@@ -480,6 +478,14 @@ async def execute_selected_capability(
     else:
         try:
             with workspace_scope(workspace_root):
+                # Notify the caller at the actual execution boundary.
+                # This happens only after capability lookup and workspace
+                # preparation have succeeded.
+
+                if on_attempt_started is not None:
+                    on_attempt_started()
+
+                attempt_started = True
                 result = await capability.ainvoke(decision.arguments)
             result_was_returned = True
             raw_result = result
@@ -537,11 +543,16 @@ async def execute_selected_capability(
             action_summary = f"CAPABILITY executed: {capability_name}"
 
         except Exception as exc:
-            source = ObservationSource.CAPABILITY
+
             source_name = capability_name
 
             if result_was_returned:
-                # Execution succeeded; downstream processing failed.
+
+                # The capability executed successfully, but downstream
+                # processing of its returned result failed.
+
+                source = ObservationSource.CAPABILITY
+
                 content = (
                     f"Capability: {capability_name}\n"
                     "The capability returned a result, but processing "
@@ -551,12 +562,23 @@ async def execute_selected_capability(
                     f"CAPABILITY returned; result processing failed: "
                     f"{capability_name}"
                 )
-            else:
+
+            elif attempt_started:
+
+                # The capability actually began execution and raised
+                # an exception.
+
+                source = ObservationSource.CAPABILITY
+
                 content = (
                     f"Capability: {capability_name}\n"
                     f"Execution error: {type(exc).__name__}: {exc}"
                 )
-                action_summary = f"CAPABILITY failed: {capability_name}"
+
+                action_summary = (
+                    f"CAPABILITY failed: {capability_name}"
+                )
+
                 tool_result = ToolResultRecord(
                     sequence=sequence,
                     tool_name=capability_name or "unknown",
@@ -565,7 +587,33 @@ async def execute_selected_capability(
                     completeness=ResultCompleteness.UNAVAILABLE,
                     error_message=f"{type(exc).__name__}: {exc}",
                 )
-                
+
+            else:
+
+                # Execution never began. This is a pre-execution block,
+                # not a failed execution attempt.
+
+                source = ObservationSource.RUNTIME
+
+                content = (
+                    f"Capability: {capability_name}\n"
+                    "Execution was not started because runtime preparation "
+                    f"failed: {type(exc).__name__}: {exc}"
+                )
+
+                action_summary = (
+                    f"CAPABILITY blocked before execution: "
+                    f"{capability_name}"
+                )
+
+                tool_result = ToolResultRecord(
+                    sequence=sequence,
+                    tool_name=capability_name or "unknown",
+                    action_signature=action_signature,
+                    outcome=ToolExecutionOutcome.NOT_ATTEMPTED,
+                    completeness=ResultCompleteness.UNAVAILABLE,
+                )
+
     # Retain the original capability result as authoritative Evidence.
     # This is independent of ArtifactStore and Tool Analyzer processing.
     if tool_result.outcome == ToolExecutionOutcome.RETURNED:
@@ -616,7 +664,7 @@ async def execute_selected_capability(
                     )[:2_000],
                 }
             )
-            
+
     if tool_result.storage_status == ToolResultStorageStatus.STORED:
         content += (
             "\n\nOriginal capability result stored successfully."

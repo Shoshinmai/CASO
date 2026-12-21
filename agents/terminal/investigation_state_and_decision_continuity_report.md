@@ -2035,9 +2035,9 @@ This amendment records the subsequent architectural discussion and supersedes th
 - The four-part decomposition is conceptual and requires detailed contract design.
 - Design and implementation are to proceed together in incremental, testable slices; the project must not wait for every architectural detail to be settled before coding.
 - Each slice requires an agreed minimal contract, source-grounded implementation, focused tests, and a report update.
-- The user reports the first domain-model patch and supplemental validation fix are applied locally and 22 focused tests pass; the source files are not yet visible in the remote branch snapshot used for this report update.
+- The current branch contains the Investigation domain models and focused tests under the investigator package. The user reports 22 focused tests pass; that test result has not been independently rerun during this report update.
 - A dedicated Investigation Agent has since been proposed as a separate companion component to the Main Agentic Loop; the user selected a concurrent, event-driven operating model. See Section 19.
-- The event-trigger/interpretation policy for that companion remains open. The report does not yet decide whether every emitted event is evaluated by the Investigation Agent or whether events are filtered into selected LLM interpretation triggers.
+- The user selected explicit runtime/event-policy interpretation triggers (Case B) for the initial implementation. The agreed initial six-event set and trigger choices are recorded in Section 19.8.
 - Automatic internal retry representation is explicitly deferred until a concrete implementation case requires it.
 
 **Unchanged constraints:**
@@ -2137,7 +2137,7 @@ The decision is motivated by implementation predictability and testability. The 
 
 **This does not mean invoking the LLM for every event.** The trigger policy should identify meaningful event types or event combinations, and it should support batching related events so that one interpretation turn can consider accumulated context. Routine events may be consumed, recorded, or coalesced without causing an LLM call.
 
-For example, the runtime may publish action-selected and capability-started events without triggering interpretation, while a capability completion/failure or evidence-persisted event may trigger an interpretation turn. The exact trigger set and batching rules are not yet specified; these must be derived from the event contract and concrete runtime flow rather than assumed from these illustrative examples.
+For example, the runtime may publish action-selected and capability-started events without triggering interpretation, while a capability completion/failure or evidence-persisted event may trigger an interpretation turn. The initial trigger set is now recorded in Section 19.8. Exact typed payload schemas, batching/coalescing rules, event ordering, and delivery semantics remain to be specified.
 
 The Investigation Agent still determines what the triggering information means, whether Questions or Findings should change, and what update proposal to emit. The deterministic state boundary validates and applies accepted proposals.
 
@@ -2154,6 +2154,27 @@ The new architecture refines its placement:
 - During the run, subsequent events allow the Investigation Agent to propose additional Questions, refine the investigation's interpretation, and update Findings/statuses as evidence and outcomes accumulate.
 - The initial Question set is therefore a starting state maintained by a continuing companion, not a static plan that the Main Agent is expected to maintain by itself.
 
+
+### 19.7 Current design status and implementation boundary
+
+**Agreed:**
+- The Investigation Agent is a separate architectural component.
+- It operates concurrently alongside the Main Agent.
+- Communication is event-driven.
+- It uses LLM-assisted semantic interpretation to propose updates to the Investigation State.
+- Deterministic validation/application remains responsible for authoritative state integrity.
+- Initial Question generation is part of the Investigation Agent's startup responsibility.
+
+**Still open:**
+- Exact typed payload schemas, event-envelope fields, and batching/coalescing rules.
+- Event ordering, delivery guarantees, and idempotency.
+- The exact ownership/API of the Investigation State Manager.
+- Concurrency control and update conflict handling.
+- Freshness/synchronization requirements before Main-Agent decisions.
+- Failure recovery, shutdown, and finalization behavior.
+- How observations, Action History records, and EvidenceRecord references are projected into the Investigation Agent's bounded context.
+
+**Implementation status:** No companion-agent runtime, event bus/queue, event schema, state manager, prompt, or graph wiring is implemented by this report amendment. The next implementation slice should define the minimal typed event envelope and payload contracts, event identity/sequence rules, and focused tests before event publication and concurrent-worker wiring.
 
 ### 19.8 Agreed initial event set and interpretation triggers
 
@@ -2218,24 +2239,3 @@ Source inspection identified two ways the Agentic Loop is currently implemented:
 These are not two agents and are not executed simultaneously by the current graph. They are two orchestration implementations around shared operations such as decide_next_action(), execute_selected_capability(), analyze_capability_result(), and consult_critic_once().
 
 Event publication should therefore be placed in reusable event-publishing operations and at the necessary orchestration boundaries, rather than being implemented only inside LangGraph node functions. This will allow both implementations to emit the same event contract if/when both are used. The initial integration should target the currently active graph path while keeping shared operation boundaries reusable; standalone integration should be covered when that runner is brought into the event-enabled execution contract.
-
-### 19.7 Current design status and implementation boundary
-
-**Agreed:**
-- The Investigation Agent is a separate architectural component.
-- It operates concurrently alongside the Main Agent.
-- Communication is event-driven.
-- It uses LLM-assisted semantic interpretation to propose updates to the Investigation State.
-- Deterministic validation/application remains responsible for authoritative state integrity.
-- Initial Question generation is part of the Investigation Agent's startup responsibility.
-
-**Still open:**
-- Exact event schemas, which event types/combinations trigger interpretation, and batching/coalescing rules.
-- Event ordering, delivery guarantees, and idempotency.
-- The exact ownership/API of the Investigation State Manager.
-- Concurrency control and update conflict handling.
-- Freshness/synchronization requirements before Main-Agent decisions.
-- Failure recovery, shutdown, and finalization behavior.
-- How observations, Action History records, and EvidenceRecord references are projected into the Investigation Agent's bounded context.
-
-**Implementation status:** No companion-agent runtime, event bus/queue, event schema, state manager, prompt, or graph wiring is implemented by this report amendment. The next implementation slice should follow resolution of the outstanding trigger question and define a minimal event/update contract before wiring the concurrent worker.

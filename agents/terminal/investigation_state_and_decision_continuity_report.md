@@ -2173,7 +2173,7 @@ The new architecture refines its placement:
 - `TerminalState` contains the invocation-scoped Investigation ID and event log, plus the current Main-Agent decision ID and decision sequence.
 - `task_initializer_node()` creates an invocation-scoped Investigation ID and appends `INVESTIGATION_STARTED` as event sequence 1.
 - `agentic_loop_decision_node()` appends `AGENT_DECISION_RECORDED` after each successful structured Main-Agent decision, assigning a decision ID and decision sequence.
-- Focused tests are present in `agents/terminal/agentic_loop/events/test_event_models.py` and `test_event_publisher.py`.
+- Focused event-model tests are present in `agents/terminal/agentic_loop/investigator/test_event_models.py`; event-publisher tests are present in `agents/terminal/agentic_loop/events/test_event_publisher.py`.
 
 The user reports that the focused event tests pass. The full Terminal Agent test suite was not run for this slice, by deliberate scope choice. The source changes were inspected in the current branch, but the tests were not independently executed during this review.
 
@@ -2298,7 +2298,7 @@ This review covers the first runtime integration slice after the event-model and
 
 **Tests and verification boundary:**
 
-The repository contains focused event-model and event-publisher tests. The user reports that the event tests pass. The full Terminal Agent suite was intentionally not run for this slice. There are not yet dedicated node-level integration tests proving that `task_initializer_node()` and `agentic_loop_decision_node()` publish the expected events when executed through the graph. Those should be added as integration coverage when the event-publishing lifecycle is extended.
+The repository contains focused event-model tests at `agents/terminal/agentic_loop/investigator/test_event_models.py` and event-publisher tests at `agents/terminal/agentic_loop/events/test_event_publisher.py`. The user reports that the event tests pass. The full Terminal Agent suite was intentionally not run for this slice. There are not yet dedicated node-level integration tests proving that `task_initializer_node()` and `agentic_loop_decision_node()` publish the expected events when executed through the graph. Those should be added as integration coverage when the event-publishing lifecycle is extended.
 
 **Known limitation retained for a later slice:**
 

@@ -2350,3 +2350,28 @@ The user reports that the focused tests for Slice 2B pass. The current GitHub br
 **Test status:** The user reports all focused tests pass. The callback test source is not visible in the current remote branch snapshot, so its coverage cannot be independently assessed here. No full-suite result is claimed.
 
 **Slice 2B status: PARTIALLY VERIFIED; NOT YET COMPLETE IN THE CURRENT BRANCH SNAPSHOT.** Capability-start and pre-execution-block event recording are present. The analyzed-result event is still missing from the analyzer node and pending attempt metadata is not yet cleared there. Correct these before treating the six-event lifecycle as fully instrumented.
+
+
+### 19.13 Slice 2B corrective review: analyzed-result publication and result preservation
+
+The user reports that all focused tests for the corrective patch pass. The current GitHub branch was inspected at source level after the changes became visible. The full Terminal Agent suite was not run as part of this review.
+
+**Verified in the current branch:**
+
+1. `agentic_loop_tool_analyzer_node()` now publishes `CAPABILITY_ATTEMPT_ANALYZED` after it has constructed the final ObservationRecord for a real capability attempt.
+2. The analyzer links the event to the pending `decision_id` and `attempt_id`, includes the capability outcome/completeness, the analyzed observation, and artifact/evidence references or storage/execution errors where available.
+3. The analyzer rejects inconsistent pending decision/attempt identity, a missing attempt sequence, a missing ToolResultRecord for a real attempt, and a `NOT_ATTEMPTED` outcome being represented as an analyzed execution attempt.
+4. The analyzer clears all pending capability-result and attempt-linkage fields after successful processing, including `agentic_loop_pending_decision_id`, `agentic_loop_pending_attempt_id`, and `agentic_loop_pending_attempt_sequence`.
+5. `execute_selected_capability()` now captures `raw_result` and marks the result as returned immediately after `capability.ainvoke()` completes, while still inside the workspace context. If workspace cleanup then raises, the capability outcome remains `RETURNED`; the original payload is still persisted/retained and the observation/action summary records the cleanup warning. The cleanup failure is no longer misclassified as a capability execution exception.
+
+**Focused tests visible in the branch:**
+
+- `events/test_capability_analyzed_event.py` covers returned results, raised execution exceptions, and the rule that pre-execution blocks do not produce analyzed-attempt events. It also verifies pending-state cleanup.
+- `events/test_capability_workspace_cleanup.py` covers preservation of a successfully returned payload when workspace context cleanup subsequently fails.
+- The user reports that all focused tests pass. Test execution was not independently performed during this source review, and no full-suite result is claimed.
+
+**Known limitation retained:**
+
+The capability-start callback constructs the start event at the actual execution boundary, but the current LangGraph node appends it to the invocation-local event log after `execute_selected_capability()` returns. This is sufficient for the current state-log implementation. It does not provide live delivery to a concurrently running Investigation Agent during a long-running capability. A future event sink/dispatch design is still required for live concurrent consumption.
+
+**Slice 2B status: COMPLETE FOR THE CURRENT INVOCATION-LOCAL EVENT-LOG SCOPE.** Capability start, pre-execution block, analyzed outcome publication, pending-state cleanup, and workspace-cleanup result preservation are present in the current branch. Live event delivery and graph-level integration coverage remain future work; neither is required to close this narrow slice.

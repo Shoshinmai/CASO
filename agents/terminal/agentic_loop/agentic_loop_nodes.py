@@ -21,9 +21,20 @@ from agents.terminal.agentic_loop.agentic_loop_operations import (
     repeated_action_observation,
     should_block_repeated_action,
 )
-from agents.terminal.agentic_loop.events.event_models import AgentDecisionRecordedEvent, CapabilityAttemptStartedEvent, DecisionBlockedEvent
-from agents.terminal.agentic_loop.events.event_publisher import append_investigation_event, next_event_sequence
-from agents.terminal.observer.agentic_loop_observation_models import ObservationRecord, ToolExecutionOutcome
+from agents.terminal.agentic_loop.events.event_models import (
+    AgentDecisionRecordedEvent,
+    CapabilityAttemptAnalyzedEvent,
+    CapabilityAttemptStartedEvent,
+    DecisionBlockedEvent,
+)
+from agents.terminal.agentic_loop.events.event_publisher import (
+    append_investigation_event,
+    next_event_sequence,
+)
+from agents.terminal.observer.agentic_loop_observation_models import (
+    ObservationRecord,
+    ToolExecutionOutcome,
+)
 from agents.terminal.output.models import AgentOutput, OutputType
 from agents.terminal.state import TerminalState
 from agents.terminal.tools import TOOLS
@@ -144,9 +155,7 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
 
     investigation_id = state.get("agentic_loop_investigation_id")
     decision_id = state.get("agentic_loop_current_decision_id")
-    decision_sequence = state.get(
-        "agentic_loop_current_decision_sequence"
-    )
+    decision_sequence = state.get("agentic_loop_current_decision_sequence")
 
     if not investigation_id or not decision_id or not decision_sequence:
         raise ValueError(
@@ -156,13 +165,9 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
 
     observations = _observations(state)
 
-    next_sequence = (
-        max((record.sequence for record in observations), default=0) + 1
-    )
+    next_sequence = max((record.sequence for record in observations), default=0) + 1
 
-    events = list(
-        state.get("agentic_loop_investigation_events") or []
-    )
+    events = list(state.get("agentic_loop_investigation_events") or [])
 
     # ==========================================================
     # PRE-EXECUTION DUPLICATE BLOCK
@@ -205,14 +210,11 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
                 observation,
             ],
             "agentic_loop_recent_actions": updated_actions,
-
             "agentic_loop_pending_tool_result": None,
             "agentic_loop_pending_tool_result_sequence": None,
-
             "agentic_loop_pending_decision_id": None,
             "agentic_loop_pending_attempt_id": None,
             "agentic_loop_pending_attempt_sequence": None,
-
             "agentic_loop_investigation_events": events,
         }
 
@@ -222,9 +224,7 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
 
     attempt_id = str(uuid4())
 
-    attempt_sequence = (
-        state.get("agentic_loop_attempts_made", 0) + 1
-    )
+    attempt_sequence = state.get("agentic_loop_attempts_made", 0) + 1
 
     started_event: CapabilityAttemptStartedEvent | None = None
 
@@ -309,9 +309,7 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
             blocked_event,
         )
 
-        updated_attempts_made = state.get(
-            "agentic_loop_attempts_made", 0
-        )
+        updated_attempts_made = state.get("agentic_loop_attempts_made", 0)
 
         pending_decision_id = None
         pending_attempt_id = None
@@ -331,25 +329,18 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
 
     return {
         "agentic_loop_tool_results": tool_results,
-
         "agentic_loop_observations": [
             *observations,
             step.observation,
         ],
-
         "agentic_loop_recent_actions": updated_actions,
-
         "active_memory": step.active_memory,
-
         "agentic_loop_pending_tool_result": step.raw_result,
         "agentic_loop_pending_tool_result_sequence": step.tool_result.sequence,
-
         "agentic_loop_attempts_made": updated_attempts_made,
-
         "agentic_loop_pending_decision_id": pending_decision_id,
         "agentic_loop_pending_attempt_id": pending_attempt_id,
         "agentic_loop_pending_attempt_sequence": pending_attempt_sequence,
-
         "agentic_loop_investigation_events": events,
     }
 
@@ -357,18 +348,11 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
 async def agentic_loop_tool_analyzer_node(
     state: TerminalState,
 ) -> dict:
-    """Analyze a pending capability result using its registered analyzer.
-
-    Specialized discovery analysis is implemented for search_files
-    and list_directory. Other registered capabilities retain the
-    explicit fallback observation.
-    """
+    """Analyze a pending capability result and publish its outcome event."""
 
     pending_sequence = state.get("agentic_loop_pending_tool_result_sequence")
 
     if pending_sequence is None:
-        # No capability result is pending. This includes duplicate-action
-        # blocks, which already produced their own runtime observation.
         return {}
 
     tool_results = list(state.get("agentic_loop_tool_results") or [])
@@ -384,8 +368,7 @@ async def agentic_loop_tool_analyzer_node(
 
     observations = _observations(state)
 
-    # Locate the provisional observation created when this capability ran.
-    # Its tool_result_sequence links it to the pending source result.
+    # Locate the provisional observation produced by capability execution.
     provisional_index = next(
         (
             index
@@ -398,7 +381,6 @@ async def agentic_loop_tool_analyzer_node(
     if provisional_index is not None:
         observation_sequence = observations[provisional_index].sequence
     else:
-        # Preserve a valid sequence if the provisional observation is missing.
         observation_sequence = (
             max(
                 (record.sequence for record in observations),
@@ -416,17 +398,89 @@ async def agentic_loop_tool_analyzer_node(
     updated_observations = list(observations)
 
     if provisional_index is not None:
-        # Replace the raw provisional observation in place.
         updated_observations[provisional_index] = observation
     else:
-        # Defensive fallback: preserve the analysis even if the provisional
-        # observation was unexpectedly absent.
         updated_observations.append(observation)
+
+    events = list(state.get("agentic_loop_investigation_events") or [])
+
+    pending_decision_id = state.get("agentic_loop_pending_decision_id")
+
+    pending_attempt_id = state.get("agentic_loop_pending_attempt_id")
+
+    pending_attempt_sequence = state.get("agentic_loop_pending_attempt_sequence")
+
+    # ==========================================================
+    # VALIDATE PENDING ATTEMPT METADATA
+    # ==========================================================
+
+    if (pending_decision_id is None) != (pending_attempt_id is None):
+        raise RuntimeError(
+            "Pending decision and attempt identifiers must either "
+            "both be present or both be absent."
+        )
+
+    if pending_attempt_id is not None:
+
+        if pending_attempt_sequence is None:
+            raise RuntimeError("Pending execution attempt is missing its sequence.")
+
+        if tool_result is None:
+            raise RuntimeError(
+                "Cannot analyze an execution attempt without its " "ToolResultRecord."
+            )
+
+        if tool_result.outcome == ToolExecutionOutcome.NOT_ATTEMPTED:
+            raise RuntimeError(
+                "A pre-execution block cannot produce an "
+                "analyzed execution-attempt event."
+            )
+
+        # ======================================================
+        # PUBLISH CAPABILITY_ATTEMPT_ANALYZED
+        # ======================================================
+    
+        analyzed_event = CapabilityAttemptAnalyzedEvent(
+            investigation_id=state["agentic_loop_investigation_id"],
+            event_sequence=next_event_sequence(events),
+            decision_id=pending_decision_id,
+            attempt_id=pending_attempt_id,
+            outcome=tool_result.outcome,
+            completeness=tool_result.completeness,
+            observation_sequence=observation.sequence,
+            observation=observation.content,
+            artifact_id=tool_result.artifact_id,
+            evidence_id=tool_result.evidence_id,
+            artifact_storage_error=(
+                tool_result.storage_error[:2_000] if tool_result.storage_error else None
+            ),
+            evidence_storage_error=(
+                tool_result.evidence_storage_error[:2_000]
+                if tool_result.evidence_storage_error
+                else None
+            ),
+            error_message=(
+                tool_result.error_message[:2_000] if tool_result.error_message else None
+            ),
+        )
+
+        events = append_investigation_event(
+            events,
+            analyzed_event,
+        )
+
+    # ==========================================================
+    # CLEAR PENDING EXECUTION STATE
+    # ==========================================================
 
     return {
         "agentic_loop_observations": updated_observations,
         "agentic_loop_pending_tool_result": None,
         "agentic_loop_pending_tool_result_sequence": None,
+        "agentic_loop_pending_decision_id": None,
+        "agentic_loop_pending_attempt_id": None,
+        "agentic_loop_pending_attempt_sequence": None,
+        "agentic_loop_investigation_events": events,
     }
 
 

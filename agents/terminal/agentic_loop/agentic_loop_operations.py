@@ -476,30 +476,94 @@ async def execute_selected_capability(
             completeness=ResultCompleteness.UNAVAILABLE,
         )
     else:
+        workspace_cleanup_error: Exception | None = None
+
         try:
             with workspace_scope(workspace_root):
-                # Notify the caller at the actual execution boundary.
-                # This happens only after capability lookup and workspace
-                # preparation have succeeded.
 
+                # Publish the attempt-start notification only after
+                # capability lookup and workspace preparation succeed.
                 if on_attempt_started is not None:
                     on_attempt_started()
 
                 attempt_started = True
                 result = await capability.ainvoke(decision.arguments)
-            result_was_returned = True
-            raw_result = result
+
+                # IMPORTANT:
+                # Capture the returned result before leaving the context
+                # manager. Its __exit__ method could raise independently.
+                result_was_returned = True
+                raw_result = result
+
+        except Exception as exc:
+
+            if result_was_returned:
+
+                # The capability returned successfully, but workspace
+                # context cleanup failed afterwards.
+                workspace_cleanup_error = exc
+
+            elif attempt_started:
+
+                # The capability actually started but raised an exception.
+                source = ObservationSource.CAPABILITY
+
+                content = (
+                    f"Capability: {capability_name}\n"
+                    f"Execution error: {type(exc).__name__}: {exc}"
+                )
+
+                source_name = capability_name
+
+                action_summary = f"CAPABILITY failed: {capability_name}"
+
+                tool_result = ToolResultRecord(
+                    sequence=sequence,
+                    tool_name=capability_name or "unknown",
+                    action_signature=action_signature,
+                    outcome=ToolExecutionOutcome.RAISED_EXCEPTION,
+                    completeness=ResultCompleteness.UNAVAILABLE,
+                    error_message=f"{type(exc).__name__}: {exc}",
+                )
+
+            else:
+
+                # Capability execution never began.
+                source = ObservationSource.RUNTIME
+
+                content = (
+                    f"Capability: {capability_name}\n"
+                    "Execution was not started because runtime preparation "
+                    f"failed: {type(exc).__name__}: {exc}"
+                )
+
+                source_name = capability_name
+
+                action_summary = (
+                    f"CAPABILITY blocked before execution: " f"{capability_name}"
+                )
+
+                tool_result = ToolResultRecord(
+                    sequence=sequence,
+                    tool_name=capability_name or "unknown",
+                    action_signature=action_signature,
+                    outcome=ToolExecutionOutcome.NOT_ATTEMPTED,
+                    completeness=ResultCompleteness.UNAVAILABLE,
+                )
+
+        if result_was_returned:
 
             # Save the original payload before processing or truncating it.
-            # Verify retrieval before publishing the artifact ID.
             try:
                 artifact_id = artifact_store.save_tool_result(
                     tool_name=capability_name,
-                    result=result,
+                    result=raw_result,
                     sequence=sequence,
                     action_signature=action_signature,
                 )
+
                 stored_artifact = artifact_store.get(artifact_id)
+
                 if stored_artifact is None:
                     raise RuntimeError(
                         "ArtifactStore.save_tool_result returned an ID "
@@ -517,8 +581,9 @@ async def execute_selected_capability(
                 )
 
             except Exception as storage_exc:
-                # Do not publish an artifact ID when saving or verification
-                # fails. Keep the source payload as a fallback in graph state.
+
+                # Keep the source result available even when artifact
+                # persistence fails.
                 tool_result = ToolResultRecord(
                     sequence=sequence,
                     tool_name=capability_name,
@@ -529,89 +594,49 @@ async def execute_selected_capability(
                     storage_error=(f"{type(storage_exc).__name__}: {storage_exc}")[
                         :2_000
                     ],
-                    raw_result=result,
+                    raw_result=raw_result,
                 )
-
-            content = format_capability_observation(
-                capability_name=capability_name,
-                result=result,
-                goal=goal,
-            )
 
             source = ObservationSource.CAPABILITY
             source_name = capability_name
-            action_summary = f"CAPABILITY executed: {capability_name}"
 
-        except Exception as exc:
+            try:
+                content = format_capability_observation(
+                    capability_name=capability_name,
+                    result=raw_result,
+                    goal=goal,
+                )
 
-            source_name = capability_name
+                action_summary = f"CAPABILITY executed: {capability_name}"
 
-            if result_was_returned:
+            except Exception as processing_exc:
 
-                # The capability executed successfully, but downstream
-                # processing of its returned result failed.
-
-                source = ObservationSource.CAPABILITY
-
+                # A returned capability result remains a successful
+                # execution even when downstream formatting fails.
                 content = (
                     f"Capability: {capability_name}\n"
                     "The capability returned a result, but processing "
-                    f"that result failed: {type(exc).__name__}: {exc}"
+                    f"that result failed: "
+                    f"{type(processing_exc).__name__}: {processing_exc}"
                 )
+
                 action_summary = (
                     f"CAPABILITY returned; result processing failed: "
                     f"{capability_name}"
                 )
 
-            elif attempt_started:
+            if workspace_cleanup_error is not None:
 
-                # The capability actually began execution and raised
-                # an exception.
-
-                source = ObservationSource.CAPABILITY
-
-                content = (
-                    f"Capability: {capability_name}\n"
-                    f"Execution error: {type(exc).__name__}: {exc}"
+                content += (
+                    "\n\nThe capability returned successfully, but "
+                    "workspace context cleanup failed afterwards: "
+                    f"{type(workspace_cleanup_error).__name__}: "
+                    f"{workspace_cleanup_error}"
                 )
 
                 action_summary = (
-                    f"CAPABILITY failed: {capability_name}"
-                )
-
-                tool_result = ToolResultRecord(
-                    sequence=sequence,
-                    tool_name=capability_name or "unknown",
-                    action_signature=action_signature,
-                    outcome=ToolExecutionOutcome.RAISED_EXCEPTION,
-                    completeness=ResultCompleteness.UNAVAILABLE,
-                    error_message=f"{type(exc).__name__}: {exc}",
-                )
-
-            else:
-
-                # Execution never began. This is a pre-execution block,
-                # not a failed execution attempt.
-
-                source = ObservationSource.RUNTIME
-
-                content = (
-                    f"Capability: {capability_name}\n"
-                    "Execution was not started because runtime preparation "
-                    f"failed: {type(exc).__name__}: {exc}"
-                )
-
-                action_summary = (
-                    f"CAPABILITY blocked before execution: "
+                    f"CAPABILITY returned; workspace cleanup failed: "
                     f"{capability_name}"
-                )
-
-                tool_result = ToolResultRecord(
-                    sequence=sequence,
-                    tool_name=capability_name or "unknown",
-                    action_signature=action_signature,
-                    outcome=ToolExecutionOutcome.NOT_ATTEMPTED,
-                    completeness=ResultCompleteness.UNAVAILABLE,
                 )
 
     # Retain the original capability result as authoritative Evidence.

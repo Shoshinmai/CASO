@@ -2402,3 +2402,21 @@ The user reports that all focused tests for Slice 2C pass. The current GitHub br
 
 
 **Additional repository consistency finding:** During the same review, the existing `agents/terminal/agentic_loop/investigator/test_event_models.py` was inspected. Its imports still reference `agents.terminal.agentic_loop.investigator.event_models`, but the event model implementation is located at `agents.terminal.agentic_loop.events.event_models`; the former module path is absent in the current branch. This test module will fail to import when collected unless its import path is corrected. The Slice 2C focused command did not include this older test module, which explains why the user's reported passing result does not establish that this stale test file is healthy. Correct the import path before relying on that test module or claiming the broader event-model test set passes.
+
+
+### 19.15 Slice 3A review: initial-question proposal contract and deterministic Investigation factory
+
+The user reports that all focused Slice 3A tests pass. The current GitHub branch was inspected at source level. Test execution was not independently performed during this review.
+
+**Verified in the current branch:**
+
+1. `InitialInvestigationQuestionsProposal` is a distinct, strict Pydantic proposal model. It requires at least one question, rejects blank entries, and normalizes surrounding whitespace. It does not accept additional fields.
+2. `create_initial_investigation()` is deterministic and does not invoke an LLM. It requires validated `InvestigationStartedEvent` and `InitialInvestigationQuestionsProposal` instances.
+3. The factory copies `investigation_id`, `thread_id`, and `objective` from the start event rather than accepting duplicate caller-supplied identity metadata.
+4. It constructs new `InvestigationQuestion` entities, allowing the domain model to assign IDs and OPEN status, and constructs an ACTIVE Investigation with an empty Finding collection. The Investigation model validates the resulting aggregate.
+5. The focused factory tests cover proposal validation/normalization, strict extra-field rejection, deterministic metadata ownership, status defaults, empty initial Findings, UUID generation, and rejection of unvalidated input types.
+6. The event-model test has been relocated to `agents/terminal/agentic_loop/events/test_event_models.py` and its import now points to the sibling `events.event_models` module. This resolves the stale import path reported during the Slice 2C review; the old `investigator/test_event_models.py` path is absent.
+
+**Review note:** The proposal validator does not reject repeated question text (including exact duplicates after whitespace normalization), and it does not impose an operational upper bound on the number of proposed Questions. Neither issue invalidates the current deterministic factory contract, but duplicate-question validation should be added before treating LLM-generated proposals as a robust input boundary. A semantic near-duplicate check is outside the deterministic model's responsibility.
+
+**Slice 3A status: COMPLETE FOR THE PROPOSAL-MODEL AND DETERMINISTIC-FACTORY SCOPE.** The LLM call, prompt, event handler, retry policy, and concurrent event delivery remain outside this slice.

@@ -13,7 +13,7 @@ from agents.terminal.observer.agentic_loop_observation_models import (
     ResultCompleteness,
     ToolExecutionOutcome,
 )
-from agents.terminal.agentic_loop.investigator.event_models import (
+from agents.terminal.agentic_loop.events.event_models import (
     AgentDecisionRecordedEvent,
     AgenticLoopTerminatedEvent,
     CapabilityAttemptAnalyzedEvent,

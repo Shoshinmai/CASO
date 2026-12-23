@@ -2375,3 +2375,30 @@ The user reports that all focused tests for the corrective patch pass. The curre
 The capability-start callback constructs the start event at the actual execution boundary, but the current LangGraph node appends it to the invocation-local event log after `execute_selected_capability()` returns. This is sufficient for the current state-log implementation. It does not provide live delivery to a concurrently running Investigation Agent during a long-running capability. A future event sink/dispatch design is still required for live concurrent consumption.
 
 **Slice 2B status: COMPLETE FOR THE CURRENT INVOCATION-LOCAL EVENT-LOG SCOPE.** Capability start, pre-execution block, analyzed outcome publication, pending-state cleanup, and workspace-cleanup result preservation are present in the current branch. Live event delivery and graph-level integration coverage remain future work; neither is required to close this narrow slice.
+
+
+### 19.14 Slice 2C review: Main-Agent termination event publication
+
+The user reports that all focused tests for Slice 2C pass. The current GitHub branch was inspected at source level after the changes became visible. Test execution was not independently performed during this review, and no full Terminal Agent suite result is claimed.
+
+**Verified in the current branch:**
+
+1. `agentic_loop_terminal_node()` constructs or reuses the final `AgenticLoopResult` before publishing the terminal event.
+2. It requires an initialized Investigation ID and an event log that begins with the matching `INVESTIGATION_STARTED` event.
+3. It publishes `AGENTIC_LOOP_TERMINATED` with the terminal status, decision count, final response or clarification question, rationale, completion evidence, and error payload.
+4. It appends the event through the shared event-publisher helper, preserving contiguous event sequencing and the single-investigation constraint.
+5. It protects terminal-node retries/resumes: an existing terminal event is reused only when its payload matches the current result, and it must remain the final event in the log. Multiple terminal events or a mismatched/non-final existing event are rejected.
+6. The node returns the updated event log alongside the terminal result and user-facing output. The existing distinction between Main-Agent termination and authoritative Investigation completion is preserved.
+
+**Focused tests visible in the branch:**
+
+- `events/test_terminal_event_publication.py` covers FINISHED, CLARIFICATION_REQUIRED, COMPLEX_EXECUTION_REQUESTED, and missing-decision/FAILED outcomes.
+- It verifies a single terminal event, final event position, retry idempotency, and rejection of a mismatched existing terminal payload.
+- The user reports all focused tests pass. The tests were not independently executed during this source review.
+
+**Review note:** The tests verify terminal status and core event identity, but could assert more of the status-specific payload fields (for example, final_response, clarification_question, rationale, completion_evidence, and error). This is a coverage improvement, not a blocker to the current slice: the source maps those fields directly from the validated `AgenticLoopResult` into the event.
+
+**Slice 2C status: COMPLETE FOR THE CURRENT INVOCATION-LOCAL EVENT-LOG SCOPE.** All six agreed event types now have Main-Agent publication points in the LangGraph lifecycle. This does not yet implement live event delivery, event batching/consumption, or the concurrent Investigation Agent.
+
+
+**Additional repository consistency finding:** During the same review, the existing `agents/terminal/agentic_loop/investigator/test_event_models.py` was inspected. Its imports still reference `agents.terminal.agentic_loop.investigator.event_models`, but the event model implementation is located at `agents.terminal.agentic_loop.events.event_models`; the former module path is absent in the current branch. This test module will fail to import when collected unless its import path is corrected. The Slice 2C focused command did not include this older test module, which explains why the user's reported passing result does not establish that this stale test file is healthy. Correct the import path before relying on that test module or claiming the broader event-model test set passes.

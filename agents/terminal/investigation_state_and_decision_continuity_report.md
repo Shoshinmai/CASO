@@ -2445,3 +2445,27 @@ The user reports that all focused Slice 3B tests pass. The current GitHub branch
 **Review note:** The handler currently accepts any correctly typed `InvestigationStartedEvent` without separately enforcing that its event_sequence is 1. The event model itself defines the event payload, while the event publisher and event-log lifecycle enforce ordering. The handler is a typed event handler, not a second event-log validator; this is acceptable for the current isolated handler scope.
 
 **Slice 3B status: COMPLETE FOR THE INVESTIGATION-STARTED HANDLER SCOPE.** A valid start event and structured LLM proposal produce one validated Investigation aggregate. No event consumer, worker, retry policy, persistence, or concurrent event delivery is claimed.
+
+
+### 19.17 Slice 3C review: append-only deterministic Investigation updates
+
+The user reports that all focused Slice 3C tests pass. The current GitHub branch was inspected at source level. The test file `agents/terminal/agentic_loop/investigator/test_investigation_updates.py` was not present at the inspected branch path, so its contents and assertions could not be independently reviewed. Test execution was not performed during this review.
+
+**Verified in the current branch:**
+
+1. `InvestigationUpdateProposal` and `InvestigationFindingProposal` are distinct strict Pydantic proposal models. They reject extra fields, normalize/reject blank text and UUID references, reject duplicate references/question text, and require at least one proposed change.
+2. The proposal does not permit the LLM to assign Finding IDs or statuses. The deterministic boundary creates new Questions as `OPEN` and new Findings as `PROPOSED`.
+3. `apply_investigation_update()` requires domain/proposal instances, reconstructs the existing Investigation from its serialized data to re-run aggregate validation, and accepts updates only while the Investigation is `ACTIVE`.
+4. The boundary rejects Question content already present in the aggregate, rejects Finding references to unknown Questions or Findings, and constructs a replacement aggregate rather than mutating the input object.
+5. The original aggregate remains the source used for copying. New Questions/Findings are accumulated locally and only included in the replacement after proposal-level checks pass; final aggregate reconstruction re-runs internal relationship validation.
+6. Existing Questions, Findings, statuses, identifiers, and evidence references are carried forward unchanged. Existing Finding statuses are not changed in this slice.
+
+**Scope limitations / follow-up:**
+
+1. Evidence IDs are currently treated as opaque strings and checked for non-empty/duplicate values by the proposal/domain models. The update boundary does not query EvidenceStore to confirm that each referenced EvidenceRecord exists. This is consistent with the slice's stated no-store-lookup scope, but it means external evidence-reference integrity is not yet enforced at this boundary. A later state-manager/application service must resolve this through the EvidenceStore contract without making the Pydantic aggregate itself perform I/O.
+2. New Findings can link only to Questions and Findings already present in the current aggregate. They cannot reference Questions/Findings being created in the same proposal because those IDs are assigned by the deterministic boundary. This is an intentional first-slice restriction.
+3. The append-only implementation does not yet update Question, Finding, or Investigation statuses. The next design step must define transition contracts and audit requirements before status mutation is added.
+4. Related Finding references are currently opaque same-aggregate links. The status-transition design must define how a `SUPERSEDED` Finding identifies the replacing Finding and how the replacement links back to the earlier record.
+5. The current `test_investigation_updates.py` source was not visible at the inspected branch path. The user's passing test report is recorded, but test coverage cannot be independently confirmed until the test file is visible in the branch.
+
+**Slice 3C status: COMPLETE FOR THE APPEND-ONLY, AGGREGATE-LOCAL UPDATE SCOPE, SUBJECT TO THE EXTERNAL EVIDENCE-REFERENCE VALIDATION LIMITATION ABOVE.** No Question/Finding/Investigation status-transition behavior, Action History audit persistence, EvidenceStore lookup, event dispatch, or concurrency control is claimed.

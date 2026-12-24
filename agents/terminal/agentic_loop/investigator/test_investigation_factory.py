@@ -150,3 +150,15 @@ def test_factory_requires_validated_input_models():
             started_event=_started_event(),
             proposal={"questions": ["Which database is configured?"]},
         )
+        
+def test_proposal_rejects_duplicate_questions_after_normalization():
+    with pytest.raises(
+        ValidationError,
+        match="must not contain duplicates",
+    ):
+        InitialInvestigationQuestionsProposal(
+            questions=[
+                "Which database is configured?",
+                "  which database is configured?  ",
+            ]
+        )

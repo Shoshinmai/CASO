@@ -20,6 +20,7 @@ class InitialInvestigationQuestionsProposal(BaseModel):
     @classmethod
     def validate_questions(cls, values: list[str]) -> list[str]:
         normalized = []
+        seen: set[str] = set()
 
         for question in values:
             question = question.strip()
@@ -29,6 +30,14 @@ class InitialInvestigationQuestionsProposal(BaseModel):
                     "Initial investigation questions must not be blank."
                 )
 
+            normalized_question = question.casefold()
+
+            if normalized_question in seen:
+                raise ValueError(
+                    "Initial investigation questions must not contain duplicates."
+                )
+
+            seen.add(normalized_question)
             normalized.append(question)
 
         return normalized

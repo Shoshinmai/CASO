@@ -2617,3 +2617,31 @@ Consequences of this decision:
 The representation of this completion assessment (whether stored as a typed Investigation completion record or embedded in an append-only Investigation transition record) remains to be finalized in the transition-model design. No new Question status is introduced by this decision.
 
 **Decision status: AGREED.** The status-transition implementation must honour objective-based completion and explicit non-blocking dispositions for unresolved Questions.
+
+
+### 19.20 Accepted decision: typed completion assessment
+
+The user approved the proposed `InvestigationCompletionAssessment` representation from the discussion following Section 19.19.
+
+**Decision: Every transition of an Investigation to `COMPLETED` must carry a dedicated typed completion assessment.** The assessment is part of the Investigation status-transition record, not a free-form field supplied directly on the Investigation Agent's LLM proposal.
+
+The agreed conceptual fields are:
+
+- `objective_satisfaction_rationale`: why the original objective is sufficiently satisfied.
+- `supporting_finding_ids`: stable IDs of Findings supporting the completion judgement.
+- `supporting_evidence_ids`: references to source-grounded EvidenceRecords supporting the judgement.
+- `non_blocking_questions`: explicit entries containing each unresolved Question's `question_id` and a rationale for why it does not prevent satisfaction of the original objective.
+
+**Deterministic validation requirements:**
+
+1. The assessment is mandatory for a transition to `COMPLETED` and forbidden/omitted for unrelated transitions unless a future use case is explicitly designed.
+2. Every supporting Finding ID must resolve to a Finding in the same Investigation. The detailed implementation contract should require supporting Findings to be `SUPPORTED`.
+3. Every supporting Evidence ID must be referenced by the supporting Findings; EvidenceStore existence is checked at the application/state-manager boundary, not by Pydantic construction.
+4. Every Question whose current status is not `RESOLVED` must appear exactly once in `non_blocking_questions`.
+5. Every Question listed as non-blocking must belong to the same Investigation and must not currently be `RESOLVED`.
+6. The aggregate's Question status values remain unchanged by completion. The assessment must not silently relabel OPEN, IN_PROGRESS, PARTIALLY_RESOLVED, or BLOCKED Questions as RESOLVED.
+7. The deterministic layer checks referential integrity and completeness of the assessment. The LLM supplies the semantic explanation; structural validation does not prove that the rationale is true.
+
+The assessment's detailed Pydantic schema and how it is embedded in the transition record are implementation details for the transition-model slice.
+
+**Decision status: AGREED.** Objective-based completion is explicit, auditable, and permitted with unresolved Questions only when each such Question is individually identified and justified as non-blocking.

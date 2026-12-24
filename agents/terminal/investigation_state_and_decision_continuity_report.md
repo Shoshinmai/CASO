@@ -2645,3 +2645,150 @@ The agreed conceptual fields are:
 The assessment's detailed Pydantic schema and how it is embedded in the transition record are implementation details for the transition-model slice.
 
 **Decision status: AGREED.** Objective-based completion is explicit, auditable, and permitted with unresolved Questions only when each such Question is individually identified and justified as non-blocking.
+
+
+### 19.21 Refined proposal: transition command, revision, audit, and evidence contracts
+
+This section refines the draft transition design in Section 19.18 and incorporates the accepted objective-based completion and typed completion-assessment decisions in Sections 19.19–19.20. The following is proposed for review; it is not implementation authorization until the remaining domain semantics are agreed.
+
+#### A. One atomic Investigation update command
+
+Use one `InvestigationUpdateProposal` as the command envelope for one semantic interpretation turn. Extend it with:
+
+- `proposal_id`: UUID used for idempotent application.
+- `expected_revision`: the aggregate revision against which the Investigation Agent interpreted its context.
+- `source_event_ids`: one or more event IDs from the same Investigation event stream that triggered or materially informed this interpretation.
+- `add_questions`: existing append-only Question proposals.
+- `add_findings`: existing append-only Finding proposals.
+- `question_transitions`: proposed Question status changes.
+- `finding_transitions`: proposed Finding status changes.
+- `investigation_transition`: zero or one proposed Investigation lifecycle status change.
+
+An envelope must contain at least one actual addition or transition. The LLM supplies the proposed target status and rationale; it does not supply authoritative current statuses, generated domain IDs, transition IDs, timestamps, or resulting revision values.
+
+All changes in the envelope are validated against one candidate post-update aggregate and applied atomically. If any change fails, no addition, transition, revision increment, or audit record is committed.
+
+Each transition carries its own non-empty `source_event_ids` subset, rationale, and relevant evidence references. The envelope-level source IDs are the interpretation's source set; each individual transition must cite at least one relevant event from that set.
+
+#### B. Revision and idempotency
+
+Add `revision: int = 0` to the Investigation aggregate. Initial construction starts at revision 0. Every accepted state-changing update increments revision exactly once, regardless of how many Questions, Findings, or statuses it changes. Every transition record created by one update shares the resulting revision number.
+
+Application order:
+1. Compute a canonical fingerprint of the normalized proposal payload.
+2. Check the idempotency ledger for `proposal_id`.
+3. If this proposal ID was already accepted with the same fingerprint, return the previously committed result without applying it again, even if the aggregate revision has since advanced.
+4. If the ID exists with a different fingerprint, reject it as an idempotency conflict.
+5. For a new proposal ID, compare `expected_revision` to the current aggregate revision. Reject stale proposals without mutation.
+6. Validate all changes, construct the candidate aggregate and transition records, and atomically commit the new aggregate, history entries, and idempotency record.
+
+The idempotency ledger belongs to the Investigation State Manager/application persistence boundary, not the LLM proposal or the Pydantic aggregate. A unique `proposal_id` alone is not enough: the manager must retain the canonical fingerprint and committed result/revision.
+
+#### C. Append-only status-transition records
+
+Keep current entity status fields as the fast current-state projection. For audit, append one immutable transition record for every accepted status change. Conceptual common fields:
+
+- `transition_id`: generated UUID.
+- `entity_type`: QUESTION, FINDING, or INVESTIGATION.
+- `entity_id`: UUID of the changed entity.
+- `from_status` and `to_status`: statuses validated against the entity type.
+- `rationale`: non-empty explanation of why the transition is justified.
+- `source_event_ids`: one or more source event IDs from the same Investigation.
+- `supporting_evidence_ids`: EvidenceRecord references used as support for this transition.
+- `contradicting_evidence_ids`: EvidenceRecord references used as contradiction/challenge for this transition.
+- `occurred_at`: deterministic-layer UTC timestamp.
+- `aggregate_revision`: revision produced by the atomic update.
+- Optional typed transition metadata: blocker details, replacement Finding ID, Question resolution assessment, or Investigation completion assessment as required by the transition.
+
+No-op transitions are rejected and do not create audit records. Additions that do not change status remain append-only domain changes and still increment the aggregate revision, but do not manufacture a status-transition record.
+
+The transition history is distinct from:
+- Main-Agent runtime events, which record what the Main Agent did;
+- Action History, which preserves decisions and execution attempts;
+- the current Investigation aggregate, which exposes interpreted progress.
+
+The persistence shape (embedded list versus a separately stored ledger) is not fixed here. Whichever representation is selected must commit atomically with the current aggregate revision.
+
+#### D. Question transitions and resolution proof
+
+The proposed Question transition matrix in Section 19.18-C is retained for review:
+- OPEN -> IN_PROGRESS, PARTIALLY_RESOLVED, RESOLVED, BLOCKED.
+- IN_PROGRESS -> PARTIALLY_RESOLVED, RESOLVED, BLOCKED.
+- PARTIALLY_RESOLVED -> IN_PROGRESS, RESOLVED, BLOCKED.
+- BLOCKED -> IN_PROGRESS, PARTIALLY_RESOLVED, RESOLVED.
+- RESOLVED -> IN_PROGRESS, PARTIALLY_RESOLVED, BLOCKED.
+- No transition returns to OPEN.
+
+Refine the status-specific requirements as follows:
+
+- IN_PROGRESS: rationale plus source event(s) explaining why investigation can proceed. It does not require a Finding.
+- PARTIALLY_RESOLVED: rationale identifying the remaining gap and at least one linked Finding contributing to the currently established portion of the answer. The Finding need not be SUPPORTED if its own status is tentative/contested; the transition must not overstate its standing.
+- RESOLVED: require a typed `QuestionResolutionAssessment` with a non-empty rationale, one or more `supporting_finding_ids`, and one or more `supporting_evidence_ids`. Every supporting Finding must belong to this Investigation, link to this Question, and currently be SUPPORTED in the candidate post-update state. Every listed supporting Evidence ID must be referenced by at least one of those Findings. The semantic judgement that the answer is sufficient remains the Investigation Agent's responsibility, captured in the rationale.
+- BLOCKED: require a concrete `blocker_description` and, where known, the condition needed to resume. A missing input, denied permission, unavailable resource, or dependency is suitable; mere uncertainty is not itself a blocker.
+- Leaving BLOCKED: require a `blocker_resolution` explanation and a source event showing the blocker changed or a viable path became available.
+- Leaving RESOLVED: require a `reopening_reason` plus a relevant new source event and, where the reason is evidential, contradicting/new EvidenceRecord references. The transition must explicitly explain why the prior resolution no longer suffices.
+
+A QuestionResolutionAssessment is attached to the transition record that establishes RESOLVED, not supplied as unrestricted mutable text on the Question entity. It records which Findings supported the resolution at that revision. This gives later updates a deterministic reference set for identifying when a resolved Question loses its recorded support.
+
+#### E. Finding transitions and directed supersession
+
+The proposed Finding transition matrix in Section 19.18-D is retained for review:
+- PROPOSED -> TENTATIVE, SUPPORTED, CONTESTED, SUPERSEDED, RETRACTED.
+- TENTATIVE -> SUPPORTED, CONTESTED, SUPERSEDED, RETRACTED.
+- SUPPORTED -> TENTATIVE, CONTESTED, SUPERSEDED, RETRACTED.
+- CONTESTED -> TENTATIVE, SUPPORTED, SUPERSEDED, RETRACTED.
+- SUPERSEDED and RETRACTED have no outgoing transitions.
+
+Status-specific requirements:
+- TENTATIVE: rationale describes material uncertainty; at least one relevant supporting Evidence ID or source event is referenced.
+- SUPPORTED: at least one supporting EvidenceRecord reference, and rationale explains why no unresolved material contradiction is currently known.
+- CONTESTED: at least one contradicting EvidenceRecord reference and a rationale identifying the conflict.
+- CONTESTED -> SUPPORTED: the rationale must explain how the identified conflict was resolved or shown not to apply; supporting evidence must be provided.
+- RETRACTED: rationale explains why the claim is withdrawn; provide invalidating EvidenceRecord references when available, or explicitly state that the finding is withdrawn for insufficient support and cite the interpretation/source event.
+- SUPERSEDED: the transition record must include exactly one `replacement_finding_id`. The replacement must exist in the candidate post-update aggregate, be TENTATIVE or SUPPORTED, and share at least one Question ID with the superseded Finding. The replacement ID is directional metadata on the supersession transition; do not overload the legacy `related_finding_ids` field. The replacement Finding may still include the old Finding in `related_finding_ids` for general navigability, but the transition record is authoritative for supersession direction.
+
+When a Finding is added and transitioned within the same atomic proposal, deterministic construction may assign its ID before validating references in the rest of that proposal. The proposal still cannot choose the generated ID itself; a proposal-local reference mechanism or deterministic preallocation step is needed if this use case is supported. Otherwise, keep the first implementation restricted to transitions of pre-existing Findings.
+
+#### F. Investigation transitions and completion assessment
+
+The proposed Investigation transition matrix in Section 19.18-E is retained:
+- ACTIVE -> BLOCKED, COMPLETED, FAILED.
+- BLOCKED -> ACTIVE, COMPLETED, FAILED.
+- COMPLETED and FAILED have no outgoing transitions in this invocation.
+
+Requirements:
+- BLOCKED: require a concrete blocker description, plus affected Question IDs where the blocker maps to existing Questions. An external blocker may be recorded without a Question.
+- BLOCKED -> ACTIVE: require a blocker-resolution explanation and source event(s) showing that a viable path is open again.
+- FAILED: require an unrecoverable-failure rationale. A transient provider/transport failure must not mark the Investigation FAILED until the configured recovery policy has been exhausted or the runtime has otherwise established that the invocation cannot continue.
+- COMPLETED: require the accepted `InvestigationCompletionAssessment` from Section 19.20. Its supporting Findings must exist in the candidate aggregate and have status SUPPORTED. The supporting Evidence IDs must be referenced by those Findings. Its `non_blocking_questions` list must contain exactly every Question that is not RESOLVED in the candidate post-update aggregate, once each, preserving each Question's actual current status and a non-empty rationale. No unresolved Question may be silently changed to RESOLVED as part of completion.
+- A COMPLETED or FAILED Investigation is terminal for this invocation. A later invocation creates a new Investigation.
+- Complex-execution handoff semantics remain outside this contract.
+
+#### G. Cross-entity consistency
+
+Apply cross-entity invariants to the complete candidate post-update aggregate:
+
+1. When a Question is transitioned to RESOLVED, the QuestionResolutionAssessment must reference one or more linked SUPPORTED Findings with evidence references.
+2. If a Finding listed in the latest QuestionResolutionAssessment is moved away from SUPPORTED, the same atomic proposal must either provide another eligible SUPPORTED Finding and update the QuestionResolutionAssessment, or reopen the Question to PARTIALLY_RESOLVED, IN_PROGRESS, or BLOCKED.
+3. When a Finding is transitioned to SUPERSEDED, its replacement Finding must be valid in the candidate aggregate; a superseded record without a valid replacement cannot be committed.
+4. When a Finding supporting Investigation completion is moved away from SUPPORTED in the same update, the completion assessment must be revised to cite other eligible SUPPORTED Findings or the Investigation must not transition/remain COMPLETED.
+5. If an Investigation transitions to COMPLETED in an update that also changes Question statuses, completion coverage is evaluated against the final candidate statuses, not the pre-update snapshot.
+6. Cross-entity consistency is deterministic; relevance and semantic sufficiency remain the responsibility of the Investigation Agent and are represented in typed assessments/rationales.
+
+#### H. Evidence and event reference validation
+
+Pydantic models validate reference shape and duplicate-free lists. The Investigation State Manager/application boundary must verify:
+- each source event ID exists in the event stream for the same `investigation_id`;
+- each Evidence ID exists in the authoritative EvidenceStore under the expected thread/investigation ownership rules;
+- evidence references supplied as supporting or contradicting are actually among the referenced Findings' `evidence_ids` or are added to the relevant Finding in the same atomic update.
+
+No Pydantic domain model performs EvidenceStore or event-store I/O. Store lookups are performed as a pre-commit validation stage, and the final aggregate/history/idempotency writes are committed atomically. If the EvidenceStore cannot participate in the same database transaction, the implementation must define a safe preflight/consistency strategy rather than claiming distributed atomicity.
+
+#### I. Remaining design choices before implementation
+
+1. Confirm the transition matrices and the evidence/rationale preconditions above.
+2. Decide whether `QuestionResolutionAssessment` should be persisted in Question transition history only (recommended) or also projected as a latest-current assessment on the Question record.
+3. Decide the first implementation boundary: implement typed transition/proposal models and pure in-memory deterministic aggregate application first, or introduce the persistence-backed Investigation State Manager and revision/idempotency ledger in the same slice. Recommendation: start with typed models and pure deterministic application, while designing the interface to accept an injected evidence/event reference validator; wire persistence/concurrency after the pure invariants are tested.
+4. Resolve whether the first transition implementation supports a new Finding and its supersession transition in the same proposal, or temporarily requires the replacement Finding to exist already. The safer first slice is to require an existing replacement and add same-proposal replacement in a later extension.
+
+**Status: DRAFT FOR USER REVIEW.** No transition implementation should begin until the remaining decisions above are accepted.

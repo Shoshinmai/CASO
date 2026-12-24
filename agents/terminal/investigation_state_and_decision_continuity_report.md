@@ -2597,3 +2597,23 @@ This history is domain-state audit, not a replacement for the Main Agent runtime
 The main unresolved semantic question is whether an Investigation may become COMPLETED while some nonessential Questions remain OPEN or PARTIALLY_RESOLVED. The recommended position is yes: completion is defined against the original primary objective, not the exhaustion of every exploratory question. In that case the completion proposal must explicitly identify why remaining Questions are non-blocking. If the user instead requires every Question to be RESOLVED, the model will need a separate disposition for Questions that become irrelevant or out of scope; BLOCKED must not be misused as a synonym for cancelled.
 
 **Status: DRAFT FOR USER REVIEW.** No status-transition implementation should begin until the Question/ Finding/Investigation matrices, evidence preconditions, supersession representation, and completion rule are agreed.
+
+
+### 19.19 Accepted decision: objective-based Investigation completion
+
+The user reviewed and accepted Option A from Section 19.18-H.
+
+**Decision: An Investigation may transition to `COMPLETED` while some Questions remain unresolved, provided every remaining unresolved Question is explicitly identified and justified as non-blocking to the original objective.**
+
+Consequences of this decision:
+
+1. Investigation completion is assessed against the original `objective`, not by requiring every exploratory Question to reach `RESOLVED`.
+2. An unresolved Question is not silently marked `RESOLVED`, and it is not mislabelled `BLOCKED` merely to close the Investigation.
+3. At completion, the transition assessment must explicitly enumerate each remaining non-resolved Question by its stable `question_id`, preserve its actual current status, and provide a rationale explaining why it does not prevent satisfaction of the primary objective.
+4. The completion assessment must state why the original objective is sufficiently satisfied and reference the supporting Finding/Evidence records or other source event references that justify that conclusion.
+5. The deterministic boundary validates that every listed non-blocking Question exists in the same Investigation and is not already RESOLVED; it also validates that every unresolved Question is accounted for by the completion assessment. The LLM supplies the semantic rationale; deterministic validation enforces referential completeness and contract structure, not the truth of the reasoning.
+6. If any unresolved Question materially blocks satisfaction of the original objective, the Investigation must not be marked COMPLETED. It should remain ACTIVE or become BLOCKED according to the actual lifecycle condition.
+
+The representation of this completion assessment (whether stored as a typed Investigation completion record or embedded in an append-only Investigation transition record) remains to be finalized in the transition-model design. No new Question status is introduced by this decision.
+
+**Decision status: AGREED.** The status-transition implementation must honour objective-based completion and explicit non-blocking dispositions for unresolved Questions.

@@ -2469,3 +2469,131 @@ The user reports that all focused Slice 3C tests pass. The current GitHub branch
 5. The current `test_investigation_updates.py` source was not visible at the inspected branch path. The user's passing test report is recorded, but test coverage cannot be independently confirmed until the test file is visible in the branch.
 
 **Slice 3C status: COMPLETE FOR THE APPEND-ONLY, AGGREGATE-LOCAL UPDATE SCOPE, SUBJECT TO THE EXTERNAL EVIDENCE-REFERENCE VALIDATION LIMITATION ABOVE.** No Question/Finding/Investigation status-transition behavior, Action History audit persistence, EvidenceStore lookup, event dispatch, or concurrency control is claimed.
+
+
+### 19.18 Draft design: Investigation status-transition contract (pending user agreement)
+
+This section proposes the next domain contract. It is a design proposal, not an implementation decision until the user reviews and agrees.
+
+#### A. Slice 3C source review
+
+The current branch contains the append-only proposal types and `apply_investigation_update()`.
+
+Verified behavior:
+- Proposals reject extra fields and require at least one append operation.
+- The LLM cannot assign domain IDs or statuses for new Questions and Findings.
+- The update function reconstructs and revalidates the existing aggregate before use.
+- It accepts only ACTIVE Investigations, rejects duplicate Question content and unresolved in-aggregate references, constructs a new aggregate, and does not mutate the input.
+- Existing statuses and records remain unchanged in this slice.
+
+Limitations:
+- `test_investigation_updates.py` was not present at the inspected branch path. The user reports all tests pass, but the test source and exact assertions could not be independently reviewed.
+- Evidence IDs are treated as opaque references; existence in EvidenceStore is not checked here.
+- New Findings can link only to Questions/Findings already present in the aggregate, not entities created in the same proposal.
+- The current model's `related_finding_ids` does not encode the direction or meaning of a relationship such as supersession.
+- Question duplicate checks use trimming plus case-folding but do not collapse repeated internal whitespace. Exact text normalization can be hardened separately; semantic near-duplicate detection remains an LLM responsibility.
+
+**Slice 3C review status: SOURCE IMPLEMENTATION VERIFIED; USER REPORTS TESTS PASS; TEST FILE NOT VISIBLE IN THE REVIEWED BRANCH.** The append-only scope is complete; the above limitations remain explicit.
+
+#### B. General transition rules
+
+1. The Investigation Agent may propose a transition, but the deterministic update boundary owns the current status.
+2. Every accepted transition must include a non-empty rationale and references to the triggering event(s). Evidence references are required when the transition claims evidential support or contradiction.
+3. No-op transitions (from a status to itself) are rejected. Adding evidence or context without a status change is a separate append-only update.
+4. Transition proposals include the expected current status. A stale proposal is rejected rather than silently applied to a different state.
+5. The full multi-entity update is validated and applied atomically: either all proposed additions/transitions pass, or none are applied.
+6. Status history must be append-only and inspectable. A current status field is a projection of the latest accepted transition, not the only surviving record of that transition.
+7. Deterministic validation enforces structure, allowed edges, entity relationships, and required references. It does not claim to prove the semantic truth of an LLM's interpretation.
+
+#### C. Proposed Question transition matrix
+
+| Current status | Allowed next statuses |
+|---|---|
+| OPEN | IN_PROGRESS, PARTIALLY_RESOLVED, RESOLVED, BLOCKED |
+| IN_PROGRESS | PARTIALLY_RESOLVED, RESOLVED, BLOCKED |
+| PARTIALLY_RESOLVED | IN_PROGRESS, RESOLVED, BLOCKED |
+| BLOCKED | IN_PROGRESS, PARTIALLY_RESOLVED, RESOLVED |
+| RESOLVED | IN_PROGRESS, PARTIALLY_RESOLVED, BLOCKED |
+
+No transition returns a Question to OPEN. Question statuses are not terminal: a RESOLVED Question may be reopened when new evidence, a contradiction, a scope correction, or a newly discovered gap undermines the previous answer. Reopening requires a rationale and a relevant new event/evidence reference; it is not an arbitrary status toggle.
+
+Proposed preconditions:
+- PARTIALLY_RESOLVED requires at least one linked Finding that contributes evidence to the Question, plus a rationale describing what remains unresolved.
+- RESOLVED requires at least one linked SUPPORTED Finding with evidence references and an explicit resolution rationale. The LLM must also state why no material gap or unresolved contradiction prevents answering the Question.
+- BLOCKED requires a concrete blocker description and the condition/dependency that would allow progress to resume.
+- Returning from BLOCKED requires evidence or an event showing that the blocker has been removed or that a viable path is available.
+- IN_PROGRESS requires a rationale that investigation can proceed; it does not require a Finding.
+
+These are structural and evidence-reference preconditions. The semantic judgement that an answer is sufficient remains an Investigation Agent proposal assessed against supplied evidence/context, not a conclusion mechanically inferred from Finding counts.
+
+#### D. Proposed Finding transition matrix
+
+| Current status | Allowed next statuses |
+|---|---|
+| PROPOSED | TENTATIVE, SUPPORTED, CONTESTED, SUPERSEDED, RETRACTED |
+| TENTATIVE | SUPPORTED, CONTESTED, SUPERSEDED, RETRACTED |
+| SUPPORTED | TENTATIVE, CONTESTED, SUPERSEDED, RETRACTED |
+| CONTESTED | TENTATIVE, SUPPORTED, SUPERSEDED, RETRACTED |
+| SUPERSEDED | none |
+| RETRACTED | none |
+
+This preserves the accepted decisions:
+- SUPPORTED and CONTESTED are revisable assessments and may transition in either direction when the evidence assessment changes.
+- SUPERSEDED and RETRACTED are terminal for an individual Finding record.
+- A later recovery/re-establishment creates a new Finding linked to the earlier record; it does not reactivate the old record.
+
+Proposed preconditions:
+- TENTATIVE requires a rationale identifying material uncertainty and evidence/context references relevant to the tentative conclusion.
+- SUPPORTED requires at least one supporting EvidenceRecord reference and a rationale that no unresolved contradiction is currently known.
+- CONTESTED requires at least one credible contradictory/challenging EvidenceRecord reference and an explanation of the conflict.
+- Moving from CONTESTED to SUPPORTED requires an explanation of how the conflict was resolved or shown not to apply.
+- RETRACTED requires a specific reason the claim is withdrawn, with references to invalidating evidence or an explicit explanation that the original claim lacked adequate support.
+- SUPERSEDED requires a replacement Finding in the same atomic update or an already-existing replacement Finding. The replacement must share at least one Question with the old Finding and be at least TENTATIVE or SUPPORTED. The old Finding retains its content, question links, and historical evidence references.
+
+The current flat `evidence_ids` list does not distinguish supporting from contradicting evidence. A transition record should therefore retain separate `supporting_evidence_ids` and `contradicting_evidence_ids`, while the Finding's `evidence_ids` remains the union of its provenance references. EvidenceStore existence checks belong in the application/state-manager boundary, not in the Pydantic domain model.
+
+The current `related_finding_ids` is too ambiguous to establish supersession on its own. Add an explicit directed supersession relationship (for example, `supersedes_finding_ids` on a replacement Finding or a replacement reference in the supersession transition record). Keep `related_finding_ids` for general relationships; do not overload it with hidden direction semantics.
+
+#### E. Proposed Investigation transition matrix
+
+| Current status | Allowed next statuses |
+|---|---|
+| ACTIVE | BLOCKED, COMPLETED, FAILED |
+| BLOCKED | ACTIVE, COMPLETED, FAILED |
+| COMPLETED | none |
+| FAILED | none |
+
+Proposed preconditions:
+- BLOCKED requires an explanation of why no currently viable path can progress the primary objective, plus the relevant blocked Question(s) or external blocker.
+- BLOCKED to ACTIVE requires a reason/event showing that a viable path has reopened.
+- COMPLETED requires an objective-level rationale and evidence references that support the claim that the original objective has been sufficiently satisfied. Main-Agent termination or exhaustion of actions is not, by itself, sufficient.
+- FAILED is reserved for an unrecoverable failure in this invocation. Transient LLM/provider errors should not automatically mark an Investigation FAILED; retry/recovery policy must be applied first.
+- COMPLETED and FAILED are terminal for this invocation. A later invocation creates a new Investigation rather than reopening the old one.
+- Complex-execution handoff semantics remain explicitly outside this matrix and must not be inferred here.
+
+#### F. Atomic cross-entity consistency
+
+A status update may affect more than one entity. For example, when the only evidence-backed Finding supporting a RESOLVED Question becomes CONTESTED or RETRACTED, the same accepted update must either:
+- move the Question back to PARTIALLY_RESOLVED or IN_PROGRESS; or
+- provide another eligible SUPPORTED Finding that still supports the Question's resolved answer.
+
+Similarly, superseding a Finding requires the replacement relation and the old Finding's transition to SUPERSEDED to be accepted atomically. A partially applied state in which the old Finding is SUPERSEDED but no valid replacement exists must never be observable.
+
+The exact rule for deciding whether a Finding is the only material support for a Question depends on the evidence-to-finding relationship semantics. The state manager must not infer that every related Finding contradicts another; typed relation semantics are required where contradiction/supersession matters.
+
+#### G. Audit and concurrency requirements for the eventual implementation
+
+The update boundary should evolve to include:
+- an aggregate revision number and `expected_revision` on the proposal, so a proposal interpreted from stale state is rejected;
+- a proposal/update UUID for idempotent duplicate-delivery handling;
+- source event IDs for traceability to the triggering runtime facts;
+- append-only status-transition records containing entity type/ID, prior status, new status, rationale, supporting/contradicting evidence references, source event IDs, timestamp, and revision;
+- atomic validation/application through one Investigation State Manager. No LLM receives direct mutation access.
+
+This history is domain-state audit, not a replacement for the Main Agent runtime event log or the Action History responsibility. The event log remains facts published by the Main Agent; Action History preserves decisions/attempts; Investigation State and its transition ledger preserve the interpreted current state and how it changed.
+
+#### H. Decision still required before implementation
+
+The main unresolved semantic question is whether an Investigation may become COMPLETED while some nonessential Questions remain OPEN or PARTIALLY_RESOLVED. The recommended position is yes: completion is defined against the original primary objective, not the exhaustion of every exploratory question. In that case the completion proposal must explicitly identify why remaining Questions are non-blocking. If the user instead requires every Question to be RESOLVED, the model will need a separate disposition for Questions that become irrelevant or out of scope; BLOCKED must not be misused as a synonym for cancelled.
+
+**Status: DRAFT FOR USER REVIEW.** No status-transition implementation should begin until the Question/ Finding/Investigation matrices, evidence preconditions, supersession representation, and completion rule are agreed.

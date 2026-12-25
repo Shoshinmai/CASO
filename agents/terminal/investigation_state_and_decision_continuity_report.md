@@ -2792,3 +2792,150 @@ No Pydantic domain model performs EvidenceStore or event-store I/O. Store lookup
 4. Resolve whether the first transition implementation supports a new Finding and its supersession transition in the same proposal, or temporarily requires the replacement Finding to exist already. The safer first slice is to require an existing replacement and add same-proposal replacement in a later extension.
 
 **Status: DRAFT FOR USER REVIEW.** No transition implementation should begin until the remaining decisions above are accepted.
+
+
+
+### 19.22 Accepted decision: status-transition rules and atomic update-proposal contract
+
+Following review of Sections 19.18–19.21, the user approved the status-transition matrices and their validation conditions, the three remaining design choices described in the preceding discussion, and the atomic `InvestigationUpdateProposal` contract. This section records the agreed contract and supersedes any conflicting "remaining decision" or provisional wording in Section 19.21. It authorizes the next design-to-code step, but no implementation was performed as part of this review.
+
+#### A. Three architectural choices now settled
+
+1. **Separate append-only transition ledger.** The Investigation aggregate remains the current-state projection and carries its current revision. Immutable transition/lifecycle history is stored in a separate logical ledger, not embedded as a growing history list in the aggregate. The ledger is distinct from the Main-Agent event stream and Action History. Accepted aggregate changes, ledger entries, and idempotency records must be committed atomically by a future persistence-backed State Manager.
+2. **QuestionResolutionAssessment is stored only in transition history.** The Question entity does not duplicate a latest assessment field. The transition record that establishes `RESOLVED` retains the assessment and its supporting Finding/Evidence references. Reopening a Question does not erase its earlier resolution record.
+3. **Supersession requires a pre-existing replacement Finding.** The replacement must exist before the proposal that supersedes the old Finding is applied. The first implementation uses two updates: create the replacement Finding, then establish that it is at least `TENTATIVE` (or `SUPPORTED`), and subsequently supersede the old Finding in a later proposal. Same-proposal creation-and-supersession and proposal-local temporary IDs are out of scope for the first implementation.
+
+#### B. Accepted Question transition matrix and requirements
+
+Accepted transitions:
+
+- `OPEN` -> `IN_PROGRESS`, `PARTIALLY_RESOLVED`, `RESOLVED`, `BLOCKED`.
+- `IN_PROGRESS` -> `PARTIALLY_RESOLVED`, `RESOLVED`, `BLOCKED`.
+- `PARTIALLY_RESOLVED` -> `IN_PROGRESS`, `RESOLVED`, `BLOCKED`.
+- `BLOCKED` -> `IN_PROGRESS`, `PARTIALLY_RESOLVED`, `RESOLVED`.
+- `RESOLVED` -> `IN_PROGRESS`, `PARTIALLY_RESOLVED`, `BLOCKED`.
+- No transition returns to `OPEN`.
+
+Requirements:
+
+- `IN_PROGRESS`: non-empty rationale and a source event explaining why work started or resumed.
+- `PARTIALLY_RESOLVED`: at least one linked Finding and a rationale identifying the remaining gap. A linked Finding may be tentative or contested; the transition must not overstate its evidential standing.
+- `RESOLVED`: mandatory typed `QuestionResolutionAssessment`, stored on the transition record, with a non-empty rationale, one or more supporting Finding IDs, and one or more supporting Evidence IDs. Every supporting Finding must belong to this Investigation, link to this Question, and be `SUPPORTED` in the candidate post-update state. Each assessment Evidence ID must be referenced by at least one of those Findings.
+- `BLOCKED`: concrete blocker description and, where known, a condition for resuming. Uncertainty alone is not a blocker.
+- Leaving `BLOCKED`: explanation of blocker resolution and a relevant source event.
+- Leaving `RESOLVED`: reopening reason and a new relevant source event; include new/contradicting evidence references when the reason is evidential. The record must explain why the previous resolution no longer suffices.
+
+The assessment is a historical proof of the resolution decision at that revision. It is not a mutable field on the Question.
+
+#### C. Accepted Finding transition matrix and requirements
+
+Accepted transitions:
+
+- `PROPOSED` -> `TENTATIVE`, `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, `RETRACTED`.
+- `TENTATIVE` -> `SUPPORTED`, `CONTESTED`, `SUPERSEDED`, `RETRACTED`.
+- `SUPPORTED` -> `TENTATIVE`, `CONTESTED`, `SUPERSEDED`, `RETRACTED`.
+- `CONTESTED` -> `TENTATIVE`, `SUPPORTED`, `SUPERSEDED`, `RETRACTED`.
+- `SUPERSEDED` and `RETRACTED` are terminal.
+
+Requirements:
+
+- `TENTATIVE`: rationale explains material uncertainty.
+- `SUPPORTED`: at least one supporting EvidenceRecord reference and rationale explaining why no known material contradiction remains unaddressed.
+- `CONTESTED`: at least one contradicting EvidenceRecord reference and rationale identifying the conflict.
+- `CONTESTED` -> `SUPPORTED`: rationale explains how the conflict was resolved or shown not to apply, with supporting evidence.
+- `RETRACTED`: specific withdrawal rationale; reference invalidating Evidence where available, or explain insufficient support and cite the relevant interpretation/source event.
+- `SUPERSEDED`: exactly one explicit `replacement_finding_id` in transition metadata. The replacement must pre-exist the proposal, belong to the same Investigation, be `TENTATIVE` or `SUPPORTED`, and share at least one Question with the old Finding. `related_finding_ids` must not be overloaded to imply supersession.
+
+A Finding that is `SUPERSEDED` or `RETRACTED` has no outgoing transitions. If a conclusion becomes relevant again, create a new Finding.
+
+#### D. Accepted Investigation transition matrix and completion requirements
+
+Accepted transitions:
+
+- `ACTIVE` -> `BLOCKED`, `COMPLETED`, `FAILED`.
+- `BLOCKED` -> `ACTIVE`, `COMPLETED`, `FAILED`.
+- `COMPLETED` and `FAILED` are terminal for the invocation.
+
+Requirements:
+
+- `BLOCKED`: concrete blocker and, where applicable, affected Question IDs.
+- `BLOCKED` -> `ACTIVE`: explanation that the blocker is removed or a viable path is available, supported by a relevant source event.
+- `FAILED`: rationale that the invocation cannot reasonably continue. Transient provider/transport failures alone are insufficient until applicable recovery has been exhausted or continuation is otherwise impossible.
+- `COMPLETED`: mandatory typed `InvestigationCompletionAssessment` as specified in Section 19.20. Supporting Findings must exist in the same Investigation and be `SUPPORTED`; supporting Evidence IDs must be referenced by those Findings. Every Question not `RESOLVED` in the final candidate aggregate must appear exactly once in `non_blocking_questions`, with its actual status preserved and a non-empty rationale. Completion is assessed against the original objective, not by forcing every exploratory Question to `RESOLVED`.
+
+Main-Agent termination is not equivalent to Investigation completion. Complex-execution handoff semantics remain outside this contract.
+
+#### E. Cross-entity validation
+
+The complete candidate post-update aggregate is validated as a whole. Individual operations must not be validated only against the pre-update snapshot.
+
+- A Question can be `RESOLVED` only with a valid assessment referencing linked `SUPPORTED` Findings and their evidence.
+- If an update removes the support recorded by a Question's latest resolution assessment, the proposal must not leave that Question silently resolved. It must preserve qualifying support under the recorded assessment or reopen the Question so it can be reassessed.
+- A supersession transition must reference a valid pre-existing replacement Finding.
+- An Investigation completion assessment must reference Findings that remain `SUPPORTED` in the final candidate state.
+- When a proposal both changes Question statuses and completes an Investigation, non-blocking-question coverage is evaluated against the final candidate statuses.
+- Deterministic validation enforces structure, status legality, and referential consistency. The LLM-provided rationale remains a semantic judgement; structural validation does not prove that the rationale is true.
+
+#### F. Accepted atomic `InvestigationUpdateProposal` contract
+
+The proposal is one atomic command envelope for one Investigation interpretation/update. Its agreed logical fields are:
+
+- `proposal_id: UUID`
+- `expected_revision: int` (non-negative)
+- `source_event_ids: list[UUID]` (non-empty for a state-changing proposal)
+- `add_questions`
+- `add_findings`
+- `question_transitions`
+- `finding_transitions`
+- `investigation_transition` (zero or one)
+
+The LLM proposes intent and rationale. It does not provide authoritative current statuses, generated domain IDs, transition IDs, timestamps, or resulting revision values.
+
+Proposal rules:
+
+1. An envelope must contain at least one actual addition or transition; empty/no-op proposals are rejected.
+2. Every state-changing proposal must identify at least one source event. Every transition must cite at least one relevant event from the envelope's source-event set.
+3. The event validator must establish that referenced events exist and belong to the same Investigation. The application boundary must also verify that referenced Evidence IDs exist in the authoritative EvidenceStore and satisfy Investigation/thread ownership rules.
+4. An existing entity may appear in at most one status transition per proposal. The proposal may contain at most one Investigation transition. This avoids order-dependent chains of transitions inside one command.
+5. Newly added Questions and Findings receive IDs from the deterministic boundary and begin at their defined initial statuses. For the first implementation, new Findings may link only to Questions that existed before the proposal; status transitions target only pre-existing entities. Newly created entities cannot be targeted or cross-referenced by other operations in the same proposal.
+6. In particular, supersession cannot use a replacement Finding created in the same proposal. The replacement must already exist before the supersession proposal.
+7. The proposal contains proposed target status and rationale, not a caller-selected `from_status`. The deterministic boundary derives the current status from authoritative aggregate state and validates the requested transition.
+8. Additions and transitions are all-or-nothing. If any validation fails, no part of the proposal is applied.
+
+#### G. Revision and idempotency
+
+- Each Investigation starts at `revision = 0`.
+- Every accepted state-changing proposal increments the Investigation revision exactly once, regardless of the number of additions or transitions it contains.
+- Every lifecycle/transition ledger entry generated by one proposal carries the same resulting aggregate revision.
+- A rejected proposal does not change the aggregate or revision.
+- A proposal's `expected_revision` must exactly match the current revision for a new proposal; stale proposals are rejected.
+- Idempotency is keyed by `proposal_id` and a canonical fingerprint of the normalized semantic proposal content. The fingerprint includes every field that changes meaning (including expected revision and provenance) and excludes the proposal ID itself, which is the lookup key.
+- Idempotency lookup occurs before revision comparison. Replaying an already accepted proposal with the same ID and fingerprint returns its previously committed result even if the current revision has since advanced.
+- Reusing an accepted proposal ID with a different fingerprint is an ID conflict.
+- Only successfully accepted proposals create idempotency records. A rejected proposal is not recorded as accepted; a corrected request should be submitted as a new proposal with a new ID.
+
+The idempotency ledger belongs to the State Manager/application persistence boundary, not the LLM proposal model or Investigation aggregate alone.
+
+#### H. Accepted transition/lifecycle ledger and application sequence
+
+The ledger is separate from the Investigation aggregate. It records immutable status transitions and entity lifecycle creation. A creation entry uses `from_status = null` and the entity's initial `to_status`; it is not treated as a fabricated status change. A proposal with several changes can therefore produce multiple ledger entries, all associated with one resulting aggregate revision. No-op transitions are rejected.
+
+For a new proposal, the agreed logical processing sequence is:
+
+1. Validate proposal structure.
+2. Check `proposal_id` and its canonical fingerprint. Return the previous accepted result for an exact replay; reject an ID/fingerprint conflict.
+3. For a new proposal ID, validate `expected_revision` against the current aggregate revision.
+4. Validate source-event and EvidenceRecord references through application-boundary validators.
+5. Build a candidate aggregate without mutating the original.
+6. Apply additions and requested transitions to the candidate, deriving current/from statuses and generated IDs deterministically.
+7. Validate legal transitions, transition-specific preconditions, and cross-entity invariants against the complete final candidate state.
+8. If valid, increment revision once and create lifecycle/transition ledger entries.
+9. Commit the updated aggregate, ledger entries, and idempotency record atomically in the persistence-backed design.
+
+The initial implementation boundary is deliberately smaller: typed models, a deterministic in-memory candidate-application boundary, and an injectable event/evidence reference validator. Database persistence, concurrency coordination, event delivery/queues/workers, and runtime-graph integration remain deferred. The in-memory boundary must not mutate the caller's original aggregate and must preserve the all-or-nothing result contract so a later State Manager can provide the atomic persistent commit.
+
+#### I. Readiness and implementation boundary
+
+**Decision status: AGREED.** The three previously open design choices, Question/Finding/Investigation status-transition rules, and atomic proposal/revision/idempotency/provenance contract are now accepted. No implementation was started in this review.
+
+The next implementation slice may begin with typed transition/assessment/proposal models and deterministic in-memory update application. It must preserve the agreed separate-ledger abstraction and be covered by focused tests for allowed and rejected transitions, transition preconditions, cross-entity consistency, atomicity/non-mutation, revision behavior, and idempotency. Persistent storage and runtime integration are explicitly later work.

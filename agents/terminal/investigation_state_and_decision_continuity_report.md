@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Initial Investigation/Question/Finding domain-model slice applied; follow-on transition, assessment, and proposal scaffolding is present. The focused model/proposal/update test suite has since been reported passing (94 tests); the deterministic atomic update path remains unimplemented. See Sections 19.23–19.24.
+**Status:** Initial Investigation/Question/Finding domain-model slice applied; transition/proposal schema hardening is present and 96 focused tests have been reported passing. Phase 6 design decisions are now underway; deterministic atomic application remains unimplemented. See Sections 19.25–19.26.
 
 ---
 
@@ -3092,3 +3092,28 @@ The change closes the two identified schema holes. It does not implement from-st
 
 **Status: PROPOSAL SCHEMA HARDENING PASSED — READY FOR THE ATOMIC APPLICATION DESIGN/IMPLEMENTATION SLICE.**
 
+### 19.26 Phase 6 design decision: retain `apply_investigation_update()` as the public application boundary
+
+The first Phase 6 design decision was discussed and explicitly accepted.
+
+**Decision: Option A — evolve the existing `apply_investigation_update()` function in `investigation_updates.py` into the public deterministic application boundary.**
+
+The function already owns the responsibility of applying an Investigation update. The accepted atomic proposal contract expands that responsibility; a new application class is not required solely to rename or wrap the same operation.
+
+The public function will coordinate the complete application process, while its implementation should remain decomposed into focused internal helpers. It must not become a monolithic function containing all validation, candidate construction, transition application, and ledger construction inline.
+
+The application boundary is expected to coordinate the responsibilities already accepted in Section 19.22, including:
+
+- proposal/idempotency and expected-revision checks;
+- injected source-event and Evidence reference validation;
+- non-mutating candidate aggregate construction;
+- application of additions and status transitions;
+- complete candidate-state and cross-entity validation;
+- one revision increment for an accepted state-changing proposal; and
+- creation of the corresponding immutable lifecycle/transition ledger records.
+
+**Boundary clarification:** In this first implementation slice, `apply_investigation_update()` performs deterministic in-memory application and returns a complete accepted result. It does not write to a database or claim to provide durable persistence, cross-store transactions, or concurrency coordination. A future State Manager/persistence boundary can consume the returned aggregate, ledger entries, and idempotency record and commit them atomically.
+
+This decision does not change the accepted proposal, transition, provenance, revision, idempotency, or ledger semantics in Section 19.22. It also does not authorize runtime-graph integration or any of the explicitly deferred work.
+
+**Decision status: AGREED.** The next Phase 6 design decision should address the application function's return contract: the exact typed result it returns on acceptance, and how rejection/conflict outcomes are represented.

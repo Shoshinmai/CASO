@@ -1,0 +1,280 @@
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from agents.terminal.agentic_loop.investigator.investigation_models import (
+    FindingStatus,
+    Investigation,
+    InvestigationFinding,
+    InvestigationQuestion,
+    QuestionResolutionAssessment,
+    QuestionStatus,
+)
+
+from agents.terminal.agentic_loop.investigator.investigation_proposals import (
+    QuestionTransitionProposal,
+)
+
+
+QUESTION_TRANSITIONS: dict[
+    QuestionStatus,
+    frozenset[QuestionStatus],
+] = {
+    QuestionStatus.OPEN: frozenset({
+        QuestionStatus.IN_PROGRESS,
+        QuestionStatus.PARTIALLY_RESOLVED,
+        QuestionStatus.RESOLVED,
+        QuestionStatus.BLOCKED,
+    }),
+    QuestionStatus.IN_PROGRESS: frozenset({
+        QuestionStatus.PARTIALLY_RESOLVED,
+        QuestionStatus.RESOLVED,
+        QuestionStatus.BLOCKED,
+    }),
+    QuestionStatus.PARTIALLY_RESOLVED: frozenset({
+        QuestionStatus.IN_PROGRESS,
+        QuestionStatus.RESOLVED,
+        QuestionStatus.BLOCKED,
+    }),
+    QuestionStatus.BLOCKED: frozenset({
+        QuestionStatus.IN_PROGRESS,
+        QuestionStatus.PARTIALLY_RESOLVED,
+        QuestionStatus.RESOLVED,
+    }),
+    QuestionStatus.RESOLVED: frozenset({
+        QuestionStatus.IN_PROGRESS,
+        QuestionStatus.PARTIALLY_RESOLVED,
+        QuestionStatus.BLOCKED,
+    }),
+}
+
+
+class InvestigationReferenceValidator(Protocol):
+    """Application-boundary validation of external references."""
+
+    def validate_event_references(
+        self,
+        *,
+        investigation_id: str,
+        event_ids: set[str],
+    ) -> None:
+        ...
+
+    def validate_evidence_references(
+        self,
+        *,
+        investigation_id: str,
+        thread_id: str,
+        evidence_ids: set[str],
+    ) -> None:
+        ...
+
+
+@dataclass(frozen=True)
+class QuestionTransitionRecord:
+    """Immutable history record for one Question status transition."""
+
+    investigation_id: str
+    question_id: str
+
+    from_status: QuestionStatus
+    to_status: QuestionStatus
+
+    rationale: str
+    source_event_ids: tuple[str, ...]
+
+    resulting_revision: int
+
+    resolution_assessment: QuestionResolutionAssessment | None = None
+
+
+def validate_question_transition(
+    *,
+    investigation: Investigation,
+    question: InvestigationQuestion,
+    proposal: QuestionTransitionProposal,
+) -> None:
+    current_status = question.status
+    target_status = proposal.target_status
+
+    if target_status not in QUESTION_TRANSITIONS[current_status]:
+        raise ValueError(
+            f"Illegal Question transition: "
+            f"{current_status.value} -> {target_status.value}."
+        )
+
+    if target_status == QuestionStatus.IN_PROGRESS:
+        if current_status == QuestionStatus.BLOCKED:
+            if not proposal.blocker_resolution:
+                raise ValueError(
+                    "Leaving BLOCKED requires blocker_resolution."
+                )
+
+        if current_status == QuestionStatus.RESOLVED:
+            if not proposal.reopening_reason:
+                raise ValueError(
+                    "Leaving RESOLVED requires reopening_reason."
+                )
+
+    elif target_status == QuestionStatus.PARTIALLY_RESOLVED:
+        if not proposal.linked_finding_ids:
+            raise ValueError(
+                "PARTIALLY_RESOLVED requires linked Findings."
+            )
+
+        if not proposal.remaining_gap:
+            raise ValueError(
+                "PARTIALLY_RESOLVED requires remaining_gap."
+            )
+
+        if current_status == QuestionStatus.BLOCKED:
+            if not proposal.blocker_resolution:
+                raise ValueError(
+                    "Leaving BLOCKED requires blocker_resolution."
+                )
+
+        if current_status == QuestionStatus.RESOLVED:
+            if not proposal.reopening_reason:
+                raise ValueError(
+                    "Leaving RESOLVED requires reopening_reason."
+                )
+
+    elif target_status == QuestionStatus.RESOLVED:
+        assessment = proposal.resolution_assessment
+
+        if assessment is None:
+            raise ValueError(
+                "RESOLVED requires a resolution_assessment."
+            )
+
+        if current_status == QuestionStatus.BLOCKED:
+            if not proposal.blocker_resolution:
+                raise ValueError(
+                    "Leaving BLOCKED requires blocker_resolution."
+                )
+
+        if current_status == QuestionStatus.RESOLVED:
+            raise ValueError("A no-op RESOLVED transition is not allowed.")
+
+        _validate_resolution_assessment(
+            investigation=investigation,
+            question=question,
+            assessment=assessment,
+        )
+
+    elif target_status == QuestionStatus.BLOCKED:
+        if not proposal.blocker:
+            raise ValueError("BLOCKED requires a concrete blocker.")
+
+        if current_status == QuestionStatus.RESOLVED:
+            if not proposal.reopening_reason:
+                raise ValueError(
+                    "Leaving RESOLVED requires reopening_reason."
+                )
+
+
+def _validate_resolution_assessment(
+    *,
+    investigation: Investigation,
+    question: InvestigationQuestion,
+    assessment: QuestionResolutionAssessment,
+) -> None:
+    findings_by_id = {
+        finding.finding_id: finding
+        for finding in investigation.findings
+    }
+
+    supporting_findings: list[InvestigationFinding] = []
+
+    for finding_id in assessment.supporting_finding_ids:
+        finding = findings_by_id.get(finding_id)
+
+        if finding is None:
+            raise ValueError(
+                "Resolution assessment references an unknown Finding."
+            )
+
+        if question.question_id not in finding.question_ids:
+            raise ValueError(
+                "Resolution assessment Finding must link to the Question."
+            )
+
+        if finding.status != FindingStatus.SUPPORTED:
+            raise ValueError(
+                "Resolution assessment Findings must be SUPPORTED."
+            )
+
+        supporting_findings.append(finding)
+
+    available_evidence_ids = {
+        evidence_id
+        for finding in supporting_findings
+        for evidence_id in finding.evidence_ids
+    }
+
+    if not set(assessment.supporting_evidence_ids).issubset(
+        available_evidence_ids
+    ):
+        raise ValueError(
+            "Resolution assessment Evidence must be referenced "
+            "by its supporting Findings."
+        )
+
+
+def apply_question_transitions(
+    *,
+    investigation: Investigation,
+    proposals: list[QuestionTransitionProposal],
+    resulting_revision: int,
+) -> tuple[
+    list[InvestigationQuestion],
+    tuple[QuestionTransitionRecord, ...],
+]:
+    """Apply transitions to copied Questions and return ledger records."""
+
+    questions = [
+        question.model_copy(deep=True)
+        for question in investigation.questions
+    ]
+
+    questions_by_id = {
+        question.question_id: question
+        for question in questions
+    }
+
+    records: list[QuestionTransitionRecord] = []
+
+    for proposal in proposals:
+        question = questions_by_id.get(proposal.question_id)
+
+        if question is None:
+            raise ValueError(
+                "Question transition references an unknown Question."
+            )
+
+        validate_question_transition(
+            investigation=investigation,
+            question=question,
+            proposal=proposal,
+        )
+
+        previous_status = question.status
+
+        question.status = proposal.target_status
+
+        records.append(
+            QuestionTransitionRecord(
+                investigation_id=investigation.investigation_id,
+                question_id=question.question_id,
+                from_status=previous_status,
+                to_status=proposal.target_status,
+                rationale=proposal.rationale,
+                source_event_ids=tuple(proposal.source_event_ids),
+                resulting_revision=resulting_revision,
+                resolution_assessment=proposal.resolution_assessment,
+            )
+        )
+
+    return questions, tuple(records)

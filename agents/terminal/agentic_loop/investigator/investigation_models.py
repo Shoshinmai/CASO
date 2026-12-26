@@ -3,8 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field, field_validator, model_validator
-
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 def _normalize_uuid(value: object) -> str:
     """Return a canonical UUID string or raise a validation-friendly error."""
@@ -42,6 +41,55 @@ class FindingStatus(StrEnum):
     CONTESTED = "CONTESTED"
     SUPERSEDED = "SUPERSEDED"
     RETRACTED = "RETRACTED"
+class QuestionResolutionAssessment(BaseModel):
+    """Historical assessment establishing why a Question is resolved."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rationale: str = Field(min_length=1)
+    supporting_finding_ids: list[str] = Field(min_length=1)
+    supporting_evidence_ids: list[str] = Field(min_length=1)
+
+    @field_validator(
+        "supporting_finding_ids",
+        mode="before",
+    )
+    @classmethod
+    def validate_finding_ids(cls, values: object) -> list[str]:
+        if not isinstance(values, (list, tuple)):
+            raise ValueError("Supporting Finding IDs must be a list.")
+
+        normalized = [_normalize_uuid(value) for value in values]
+
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Supporting Finding IDs must not contain duplicates.")
+
+        return normalized
+
+    @field_validator("supporting_evidence_ids")
+    @classmethod
+    def validate_evidence_ids(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+
+        if any(not value for value in normalized):
+            raise ValueError("Supporting Evidence IDs must not be blank.")
+
+        if len(normalized) != len(set(normalized)):
+            raise ValueError(
+                "Supporting Evidence IDs must not contain duplicates."
+            )
+
+        return normalized
+
+    @field_validator("rationale")
+    @classmethod
+    def validate_rationale(cls, value: str) -> str:
+        value = value.strip()
+
+        if not value:
+            raise ValueError("Rationale must not be blank.")
+
+        return value
 
 
 class InvestigationQuestion(BaseModel):
@@ -116,6 +164,7 @@ class Investigation(BaseModel):
     thread_id: str = Field(min_length=1)
     objective: str = Field(min_length=1)
     status: InvestigationStatus = Field(default=InvestigationStatus.ACTIVE)
+    revision: int = Field(default=0, ge=0)
     questions: list[InvestigationQuestion] = Field(min_length=1)
     findings: list[InvestigationFinding] = Field(default_factory=list)
 

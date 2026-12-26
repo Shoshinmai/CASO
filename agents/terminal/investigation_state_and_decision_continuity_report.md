@@ -3156,3 +3156,22 @@ The dependency contract is:
 This keeps deterministic domain application testable and allows a future persistence layer to provide database-backed validation without moving persistence concerns into the application function. It does not introduce database persistence, concurrency coordination, or runtime-graph integration.
 
 **Decision status: AGREED.** The next Patch 6 design decision should address exact idempotency replay semantics and the data that must be retained to reproduce an accepted result.
+
+## 19.29 Patch 6 design decision: idempotency replay semantics
+
+**Decision: Option A — an idempotent replay returns the original accepted result, not the latest Investigation aggregate.**
+
+When a proposal is submitted again with the same proposal ID and the same canonical semantic fingerprint, the application boundary returns the result originally accepted for that proposal:
+
+- the Investigation snapshot at the revision produced by the original acceptance;
+- the original lifecycle/transition ledger entries;
+- the original accepted idempotency record; and
+- `was_replayed=True`.
+
+The proposal is not applied again and the replay does not substitute a newer aggregate that may include subsequent accepted proposals. A caller that needs the latest Investigation state must retrieve it separately.
+
+The idempotency record or the persistence boundary must therefore retain or reference an immutable representation of the accepted result. A reference to a mutable current aggregate is insufficient to guarantee exact replay semantics.
+
+This decision preserves the idempotency lookup ordering and proposal-ID/fingerprint rules already accepted in Section 19.22. It does not introduce persistence or concurrency coordination; durable storage and atomic commit remain deferred to the future persistence boundary.
+
+**Decision status: AGREED.** The next Patch 6 design decision should address deterministic ID and timestamp generation for candidate application and lifecycle/transition ledger records.

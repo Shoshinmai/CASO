@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Initial Investigation/Question/Finding domain-model slice applied in the user's working tree; 22 focused tests reported passing; runtime integration remains pending
+**Status:** Initial Investigation/Question/Finding domain-model slice applied; 22 focused tests were reported passing at that checkpoint. Follow-on transition/proposal scaffolding is now present in the branch, but the atomic update path and focused transition tests are not yet complete or verified; see Section 19.23.
 
 ---
 
@@ -2939,3 +2939,93 @@ The initial implementation boundary is deliberately smaller: typed models, a det
 **Decision status: AGREED.** The three previously open design choices, Question/Finding/Investigation status-transition rules, and atomic proposal/revision/idempotency/provenance contract are now accepted. No implementation was started in this review.
 
 The next implementation slice may begin with typed transition/assessment/proposal models and deterministic in-memory update application. It must preserve the agreed separate-ledger abstraction and be covered by focused tests for allowed and rejected transitions, transition preconditions, cross-entity consistency, atomicity/non-mutation, revision behavior, and idempotency. Persistent storage and runtime integration are explicitly later work.
+
+
+### 19.23 Implementation checkpoint: transition scaffolding reviewed against the accepted contract
+
+This section records a source review of the current branch after the first transition-related code changes appeared. It supplements Section 19.22; it does not change the accepted contract.
+
+**Review scope**
+
+The review inspected the current versions of:
+
+- `investigator/investigation_models.py`
+- `investigator/investigation_proposals.py`
+- `investigator/investigation_transitions.py`
+- `investigator/investigation_updates.py`
+- the existing Investigation model, factory, agent, and update tests under `investigator/tests/`
+
+The review was source inspection only. The test suite was not executed in this review, so no passing/failing test result is claimed.
+
+#### A. Changes currently present in the branch
+
+1. `Investigation` now has a non-negative `revision` field defaulting to zero.
+2. `QuestionResolutionAssessment` exists as a typed model with a rationale, supporting Finding UUIDs, and opaque Evidence IDs. Its shape and basic duplicate/blank validation align with the accepted contract.
+3. `InvestigationUpdateProposal` now declares `proposal_id`, `expected_revision`, and proposal-level `source_event_ids`, in addition to additions and Question transitions.
+4. `QuestionTransitionProposal` captures target status, rationale, event references, linked Finding IDs, remaining gap, blocker/resumption metadata, blocker resolution, reopening reason, and an optional resolution assessment.
+5. `investigation_transitions.py` defines the accepted Question transition matrix, a reference-validator Protocol, a Question transition record, transition precondition checks, resolution-assessment checks, and a helper that copies Questions before applying transitions.
+
+These are useful foundations, but they are not yet an integrated implementation of Section 19.22.
+
+#### B. Review findings and required corrections
+
+**Finding 1 — The update application path is still append-only.**
+
+`apply_investigation_update()` in `investigation_updates.py` has not been connected to `investigation_transitions.py`. It still accepts only ACTIVE Investigations and applies additions. It does not:
+
+- compare `proposal.expected_revision` with the current revision;
+- increment the revision exactly once after an accepted state-changing proposal;
+- apply Question transitions;
+- create or return transition/lifecycle ledger records;
+- invoke the event/Evidence reference validator; or
+- validate the complete candidate aggregate after all operations.
+
+Consequently, the newly declared revision and transition fields currently do not control state changes. **This is the main integration gap.**
+
+**Finding 2 — The proposal schema does not yet represent the complete accepted command.**
+
+The current `InvestigationUpdateProposal` has `question_transitions`, but it does not yet declare:
+
+- `finding_transitions`; or
+- the optional `investigation_transition`.
+
+The accepted `InvestigationCompletionAssessment` and its non-blocking-question coverage model are also not present in the inspected domain model. The current schema therefore cannot express the complete Section 19.22 proposal contract.
+
+**Finding 3 — PARTIALLY_RESOLVED does not validate its linked Findings.**
+
+`validate_question_transition()` requires `linked_finding_ids` and `remaining_gap` for `PARTIALLY_RESOLVED`, but it does not verify that each linked Finding exists in the same Investigation and links to the Question. The accepted contract permits tentative or contested linked Findings, but still requires valid references. This must be checked against the candidate aggregate.
+
+**Finding 4 — The reference-validator interface is declared but unused.**
+
+`InvestigationReferenceValidator` describes event and Evidence validation, but no application path invokes it. The current code therefore does not establish that source events exist for the same Investigation or that Evidence IDs resolve under the expected thread/Investigation ownership rules. These checks belong at the application boundary, not in Pydantic model validators.
+
+**Finding 5 — The transition helper is not yet a complete ledger/application boundary.**
+
+`QuestionTransitionRecord` captures the Investigation, Question, from/to statuses, rationale, source events, resulting revision, and resolution assessment. However, the helper receives `resulting_revision` from its caller and is not itself connected to the authoritative revision check or atomic candidate application. It also emits only Question status-transition records; the accepted ledger must cover lifecycle creation and Question, Finding, and Investigation transitions. The helper should remain a lower-level operation, not be treated as the State Manager or the atomic update boundary.
+
+**Finding 6 — The existing tests have not been migrated to the new required proposal envelope.**
+
+The current `test_investigation_updates.py` still constructs `InvestigationUpdateProposal` without `proposal_id`, `expected_revision`, or `source_event_ids`. Those fields are now required. In particular, the test expecting an empty proposal to fail with the “at least one change” message may instead fail earlier on missing required fields. The remaining update tests also use the old constructor shape. The test suite must be updated with valid proposal helpers before its results can be trusted.
+
+There are no `test_investigation_transitions.py` tests in the current branch. The existing model tests also do not yet cover `QuestionResolutionAssessment` or revision behavior. No focused transition test result is currently established.
+
+#### C. Important invariants still to preserve during integration
+
+- A Question resolution assessment is historical transition data, not a mutable field on the Question.
+- A Question cannot be left RESOLVED if a later Finding transition invalidates all support recorded by its resolution assessment. The Finding-transition slice must enforce this cross-entity invariant against the complete candidate state.
+- Proposal-level event IDs and per-transition event IDs must have explicit semantics. Per-transition event IDs should be a subset of the envelope, while the application boundary verifies that each event exists and belongs to the same Investigation.
+- All generated transition records for one accepted proposal must carry the same resulting revision.
+- Candidate application must not mutate the original aggregate. Any failed validation must leave the original aggregate and revision unchanged.
+- The first supersession implementation must continue to require a pre-existing replacement Finding; same-proposal creation-and-supersession remains out of scope.
+
+#### D. Recommended next patch sequence
+
+1. Complete the proposal and assessment models for Finding transitions and the optional Investigation transition, including the typed completion assessment and non-blocking-question entries.
+2. Strengthen Question transition validation, especially linked-Finding existence and Question linkage for `PARTIALLY_RESOLVED`.
+3. Implement the single deterministic candidate-application boundary: validate the proposal envelope, check expected revision, call the injected event/Evidence validator, apply additions and all supported transitions to a candidate, validate cross-entity invariants, increment revision once, and return the candidate plus immutable lifecycle records.
+4. Update existing tests to construct valid proposal envelopes and add focused tests for Question transitions, reference validation, atomicity/non-mutation, and revision behavior.
+5. Add Finding and Investigation transition tests and cross-entity consistency tests before treating the accepted contract as implemented.
+
+Persistence-backed atomic writes, database concurrency, event delivery, and runtime-graph integration remain deferred as stated in Section 19.22.
+
+**Status: PARTIAL SCAFFOLDING ONLY — NOT READY TO PROCEED TO RUNTIME INTEGRATION.** The current branch contains useful model and Question-transition foundations, but the accepted atomic update contract is not yet implemented end to end.

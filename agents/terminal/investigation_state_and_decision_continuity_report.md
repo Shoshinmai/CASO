@@ -3075,5 +3075,20 @@ Add explicit model validation and focused rejection tests for both cases. Do not
 
 After these schema corrections pass, proceed to the deterministic in-memory atomic candidate-application boundary defined in Section 19.22. Persistence, distributed concurrency, event delivery, and runtime-graph integration remain deferred.
 
-**Status: MODEL/PROPOSAL TESTS PASSING — READY FOR THE NEXT SCHEMA-HARDENING PATCH; ATOMIC APPLICATION NOT YET IMPLEMENTED.**
+**Status: MODEL/PROPOSAL TESTS PASSING — initial-state transition-target restrictions are now implemented and tested (96 focused tests reported passing); deterministic atomic application remains unimplemented. See Section 19.25.**
+
+### 19.25 Implementation checkpoint: transition-target schema hardening passed
+
+The proposal schema was hardened to reject initial lifecycle states as transition destinations:
+
+- `QuestionTransitionProposal` rejects `QuestionStatus.OPEN` as a target.
+- `FindingTransitionProposal` rejects `FindingStatus.PROPOSED` as a target.
+
+Focused rejection tests were added for both cases. The implementer reports that the focused model/proposal/update test suite passes after these changes: **96 tests passed**.
+
+This checkpoint is based on the implementer's reported test result; the report update did not independently execute the suite.
+
+The change closes the two identified schema holes. It does not implement from-status transition legality, candidate-state validation, atomic application, revision handling, idempotency, reference validation, or lifecycle/transition ledger generation. Those responsibilities remain at the deterministic application boundary as defined in Section 19.22.
+
+**Status: PROPOSAL SCHEMA HARDENING PASSED — READY FOR THE ATOMIC APPLICATION DESIGN/IMPLEMENTATION SLICE.**
 

@@ -352,3 +352,18 @@ def test_proposal_rejects_invalid_nested_transition_payload():
                 }
             ],
         )
+
+def test_question_transition_rejects_open_target():
+    with pytest.raises(
+        ValidationError,
+        match="must not target OPEN",
+    ):
+        _question_transition(target_status=QuestionStatus.OPEN)
+
+
+def test_finding_transition_rejects_proposed_target():
+    with pytest.raises(
+        ValidationError,
+        match="must not target PROPOSED",
+    ):
+        _finding_transition(target_status=FindingStatus.PROPOSED)

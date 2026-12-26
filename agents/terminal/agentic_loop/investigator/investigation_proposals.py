@@ -205,6 +205,8 @@ class QuestionTransitionProposal(BaseModel):
 
     @model_validator(mode="after")
     def validate_transition_payload(self) -> QuestionTransitionProposal:
+        if self.target_status == QuestionStatus.OPEN:
+            raise ValueError("A Question transition must not target OPEN.")
         if self.target_status == QuestionStatus.RESOLVED:
             if self.resolution_assessment is None:
                 raise ValueError("RESOLVED requires a resolution_assessment.")
@@ -292,6 +294,8 @@ class FindingTransitionProposal(BaseModel):
 
     @model_validator(mode="after")
     def validate_transition_payload(self) -> FindingTransitionProposal:
+        if self.target_status == FindingStatus.PROPOSED:
+            raise ValueError("A Finding transition must not target PROPOSED.")
         if (
             self.target_status == FindingStatus.SUPPORTED
             and not self.supporting_evidence_ids

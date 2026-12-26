@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Initial Investigation/Question/Finding domain-model slice applied; transition/proposal schema hardening is present and 96 focused tests have been reported passing. Phase 6 design decisions are now underway; deterministic atomic application remains unimplemented. See Sections 19.25–19.26.
+**Status:** Initial Investigation/Question/Finding domain-model slice applied; transition/proposal schema hardening is present and 96 focused tests have been reported passing. Patch 6 design decisions are now underway; deterministic atomic application remains unimplemented. See Sections 19.25–19.26.
 
 ---
 
@@ -3092,9 +3092,9 @@ The change closes the two identified schema holes. It does not implement from-st
 
 **Status: PROPOSAL SCHEMA HARDENING PASSED — READY FOR THE ATOMIC APPLICATION DESIGN/IMPLEMENTATION SLICE.**
 
-### 19.26 Phase 6 design decision: retain `apply_investigation_update()` as the public application boundary
+### 19.26 Patch 6 design decision: retain `apply_investigation_update()` as the public application boundary
 
-The first Phase 6 design decision was discussed and explicitly accepted.
+The first Patch 6 design decision was discussed and explicitly accepted.
 
 **Decision: Option A — evolve the existing `apply_investigation_update()` function in `investigation_updates.py` into the public deterministic application boundary.**
 
@@ -3116,9 +3116,9 @@ The application boundary is expected to coordinate the responsibilities already 
 
 This decision does not change the accepted proposal, transition, provenance, revision, idempotency, or ledger semantics in Section 19.22. It also does not authorize runtime-graph integration or any of the explicitly deferred work.
 
-**Decision status: AGREED.** The next Phase 6 design decision should address the application function's return contract: the exact typed result it returns on acceptance, and how rejection/conflict outcomes are represented.
+**Decision status: AGREED.** The next Patch 6 design decision should address the application function's return contract: the exact typed result it returns on acceptance, and how rejection/conflict outcomes are represented.
 
-## 19.27 Phase 6 design decision: return contract
+## 19.27 Patch 6 design decision: return contract
 
 **Decision: Option A — successful application returns a typed result; rejected proposals raise typed exceptions.**
 

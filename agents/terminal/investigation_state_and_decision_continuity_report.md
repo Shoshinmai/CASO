@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Initial Investigation/Question/Finding domain-model slice applied; 22 focused tests were reported passing at that checkpoint. Follow-on transition/proposal scaffolding is now present in the branch, but the atomic update path and focused transition tests are not yet complete or verified; see Section 19.23.
+**Status:** Initial Investigation/Question/Finding domain-model slice applied; follow-on transition, assessment, and proposal scaffolding is present. The focused model/proposal/update test suite has since been reported passing (94 tests); the deterministic atomic update path remains unimplemented. See Sections 19.23–19.24.
 
 ---
 
@@ -3029,3 +3029,51 @@ There are no `test_investigation_transitions.py` tests in the current branch. Th
 Persistence-backed atomic writes, database concurrency, event delivery, and runtime-graph integration remain deferred as stated in Section 19.22.
 
 **Status: PARTIAL SCAFFOLDING ONLY — NOT READY TO PROCEED TO RUNTIME INTEGRATION.** The current branch contains useful model and Question-transition foundations, but the accepted atomic update contract is not yet implemented end to end.
+
+### 19.24 Implementation checkpoint: proposal/model tests passing; atomic application remains next
+
+This checkpoint records the test status after the proposal and assessment test scaffolding was added and the test-construction mistakes identified during the first run were corrected. It supplements Sections 19.22 and 19.23; it does not alter the accepted design contract.
+
+#### A. Verification status
+
+The focused suite covering:
+
+- `test_investigation_models.py`
+- `test_investigation_proposals.py`
+- `test_investigation_updates.py`
+
+was rerun by the implementer after correcting the test helper and one incorrect assertion. The implementer reported that **all 94 tests passed**.
+
+The first run had 14 failures and 80 passes. Review of the failure output established that:
+- 13 failures were caused by a test helper accidentally calling itself recursively instead of constructing an `InvestigationUpdateProposal`.
+- One failure was caused by an incorrect expected count: the test added one Question but asserted that two had been added.
+
+These were test-patch defects, not evidence of 14 production-code defects. The helper now constructs `InvestigationUpdateProposal(**payload)`, and the assertion expects one added Question.
+
+The passing result is based on the implementer's reported rerun; this report update did not independently execute the test suite.
+
+#### B. What the passing tests establish
+
+The passing focused suite establishes that the current model, proposal, and existing append-only update tests are internally consistent for the covered cases, including the new proposal envelope requirements and assessment/proposal validation cases.
+
+It does **not** establish that the accepted lifecycle and atomic-update contract in Section 19.22 is implemented. In particular, passing schema tests do not prove:
+- legal from-status/target-status transitions are enforced at application time;
+- source-event and Evidence references are validated against authoritative stores;
+- the complete candidate aggregate is validated after all changes;
+- additions and transitions are applied all-or-nothing;
+- revision checks/increments and idempotency are implemented; or
+- lifecycle/transition ledger records are generated consistently.
+
+#### C. Next implementation slice
+
+Before beginning atomic application, close the two identified proposal-schema holes:
+
+1. A Question transition proposal must not target `OPEN`; `OPEN` is an initial state, not a valid transition target.
+2. A Finding transition proposal must not target `PROPOSED`; `PROPOSED` is an initial state, not a valid transition target.
+
+Add explicit model validation and focused rejection tests for both cases. Do not attempt to validate from-status-dependent transition legality in the proposal model: the authoritative current status is only available at the application boundary.
+
+After these schema corrections pass, proceed to the deterministic in-memory atomic candidate-application boundary defined in Section 19.22. Persistence, distributed concurrency, event delivery, and runtime-graph integration remain deferred.
+
+**Status: MODEL/PROPOSAL TESTS PASSING — READY FOR THE NEXT SCHEMA-HARDENING PATCH; ATOMIC APPLICATION NOT YET IMPLEMENTED.**
+

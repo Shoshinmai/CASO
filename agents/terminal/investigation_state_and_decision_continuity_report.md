@@ -3194,3 +3194,73 @@ The ID generator is not required to derive IDs deterministically from proposal c
 This decision does not change the accepted proposal, revision, idempotency, or ledger semantics in Section 19.22, and does not introduce persistence or concurrency coordination.
 
 **Decision status: AGREED.** The five substantive Patch 6 design decisions are now agreed. Before implementation, perform a final source/contract consistency pass and identify any genuinely unresolved implementation prerequisites; do not manufacture additional design decisions where details can be settled within the accepted contract.
+
+## 19.31 Patch 6 implementation-readiness review
+
+A source-level readiness review was performed against the current branch `domain-expansion/knowledge-and-self-improvement-design`. The reviewed implementation is under `agents/terminal/agentic_loop/investigator/` (not the shorter paths used in earlier notes):
+
+- `investigation_models.py`
+- `investigation_proposals.py`
+- `investigation_transitions.py`
+- `investigation_updates.py`
+- the existing model, proposal, and update tests.
+
+This was a GitHub source inspection. The test suite was not executed as part of this review; the previously recorded 96 passing tests remain an implementer-reported result from Section 19.25, not a fresh verification.
+
+### A. Current foundations confirmed
+
+1. The Investigation aggregate has a non-negative revision field, and its model validates internal Question/Finding identity and relationship consistency.
+2. Typed Question resolution and Investigation completion assessments exist, including non-blocking Question entries.
+3. The proposal envelope already represents Question, Finding, and Investigation transitions, addition proposals, expected revision, proposal ID, and proposal-level source-event IDs.
+4. Proposal schema validation rejects empty change sets, duplicate transitions for the same entity, and transition event IDs outside the proposal envelope.
+5. Question transition rules and a partial Question transition record/helper exist.
+6. Existing tests cover model/proposal validation and the current append-only update behavior.
+
+### B. Readiness gaps that must be closed in the implementation
+
+**1. The public application boundary remains append-only.**
+
+`apply_investigation_update()` still returns only `Investigation`. It applies additions but does not perform expected-revision checks, revision increments, idempotency lookup, canonical fingerprinting, external-reference validation, complete transition application, or lifecycle/transition ledger generation. It also currently rejects every non-ACTIVE Investigation rather than applying the accepted Investigation lifecycle transition rules.
+
+**2. The agreed result and ledger types are absent.**
+
+There is no `InvestigationUpdateResult`, no accepted idempotency-record model, and no complete immutable lifecycle/transition ledger abstraction covering creation plus Question, Finding, and Investigation transitions. The existing `QuestionTransitionRecord` is a partial Question-only record and is not yet the accepted aggregate ledger contract.
+
+**3. Finding and Investigation application are not implemented.**
+
+The proposal models exist, but there are no corresponding application helpers in the inspected transition module. The accepted Finding and Investigation transition matrices, their transition preconditions, and cross-entity candidate-state invariants are therefore not enforced by the application boundary.
+
+**4. The existing Question transition helper is incomplete and currently inconsistent with its proposal schema.**
+
+The helper checks `proposal.blocker`, while `QuestionTransitionProposal` defines `blocker_description`. This mismatch will fail when validating a transition to BLOCKED. The helper also needs to validate `linked_finding_ids` against the candidate Investigation for PARTIALLY_RESOLVED and must ensure reopening evidence and blocker-resolution provenance satisfy the accepted contract.
+
+**5. The agreed two-validator dependency contract is not yet reflected in the application API.**
+
+The current `InvestigationReferenceValidator` Protocol combines event and Evidence validation into one interface in `investigation_transitions.py`, and the append-only application function does not invoke it. Patch 6's accepted design requires two separately injected narrow dependencies: a source-event validator and an Evidence validator. Their contracts and call sites must be introduced at the application boundary.
+
+**6. Idempotency replay cannot yet be implemented.**
+
+There is no canonical semantic fingerprint function, idempotency record, or immutable accepted-result snapshot/reference. The application boundary therefore cannot distinguish exact replay from proposal-ID conflict or return the original accepted result after later revisions.
+
+**7. ID and clock dependencies are absent.**
+
+New domain IDs currently rely on model `default_factory` calls to `uuid4()`. There is no injected ID generator or clock and no single captured application timestamp shared by generated records.
+
+**8. Test coverage is not yet sufficient for the accepted contract.**
+
+The inspected test tree contains model, proposal, and append-only update tests, but no dedicated transition test module. Existing update tests assert the old return type and call signature, so they will need migration to the accepted `InvestigationUpdateResult` contract and injected dependencies. New tests must cover revision/idempotency, original-result replay, validator invocation and failure, all three lifecycle transition types, complete cross-entity validation, ledger contents, generated IDs/timestamps, and non-mutation on every rejection path.
+
+### C. Implementation-readiness conclusion
+
+**The design is ready for implementation, but the current code is not yet implementation-complete.** No additional substantive design decision is required before starting. The remaining items above are implementation work under the already accepted contract, not reasons to reopen Patch 6 design.
+
+Recommended implementation order:
+
+1. Add typed application result, exception hierarchy, immutable lifecycle/transition ledger records, and idempotency record/snapshot types.
+2. Define and inject the separate source-event validator, Evidence validator, ID generator, and clock dependencies.
+3. Implement canonical proposal fingerprinting and idempotency lookup/replay before expected-revision comparison.
+4. Implement non-mutating candidate construction and additions, then Question, Finding, and Investigation transitions with complete cross-entity validation.
+5. Increment revision once and create all ledger records with the shared application timestamp only after the candidate passes validation.
+6. Migrate and expand focused tests for success, rejection, atomicity, revision conflicts, exact replay, validators, transitions, and generated metadata.
+
+The implementation remains an in-memory deterministic application boundary only. Durable database transactions, cross-process concurrency coordination, event delivery/workers, and runtime-graph integration remain deferred.

@@ -6,9 +6,12 @@ from pydantic import ValidationError
 from agents.terminal.agentic_loop.investigator.investigation_models import (
     FindingStatus,
     Investigation,
+    InvestigationCompletionAssessment,
     InvestigationFinding,
     InvestigationQuestion,
     InvestigationStatus,
+    NonBlockingQuestionAssessment,
+    QuestionResolutionAssessment,
     QuestionStatus,
 )
 
@@ -32,13 +35,25 @@ def _investigation(**overrides) -> Investigation:
 
 def test_status_enums_match_the_agreed_vocabulary():
     assert {status.value for status in InvestigationStatus} == {
-        "ACTIVE", "COMPLETED", "BLOCKED", "FAILED"
+        "ACTIVE",
+        "COMPLETED",
+        "BLOCKED",
+        "FAILED",
     }
     assert {status.value for status in QuestionStatus} == {
-        "OPEN", "IN_PROGRESS", "PARTIALLY_RESOLVED", "RESOLVED", "BLOCKED"
+        "OPEN",
+        "IN_PROGRESS",
+        "PARTIALLY_RESOLVED",
+        "RESOLVED",
+        "BLOCKED",
     }
     assert {status.value for status in FindingStatus} == {
-        "PROPOSED", "TENTATIVE", "SUPPORTED", "CONTESTED", "SUPERSEDED", "RETRACTED"
+        "PROPOSED",
+        "TENTATIVE",
+        "SUPPORTED",
+        "CONTESTED",
+        "SUPERSEDED",
+        "RETRACTED",
     }
 
 
@@ -228,6 +243,7 @@ def test_invalid_entity_identifiers_are_rejected():
     with pytest.raises(ValidationError, match="valid UUID"):
         _investigation(investigation_id="not-a-uuid")
 
+
 def test_uuid_reference_fields_reject_none_with_validation_error():
     message = "UUID references must be provided as a list"
 
@@ -243,6 +259,7 @@ def test_uuid_reference_fields_reject_none_with_validation_error():
             question_ids=[str(uuid4())],
             related_finding_ids=None,
         )
+
 
 def test_duplicate_question_references_are_rejected():
     question_id = str(uuid4())
@@ -271,4 +288,141 @@ def test_blank_evidence_ids_are_rejected():
             content="A finding",
             question_ids=[str(uuid4())],
             evidence_ids=["  "],
+        )
+
+
+def test_question_resolution_assessment_normalizes_and_validates_references():
+    finding_id = str(uuid4())
+
+    assessment = QuestionResolutionAssessment(
+        rationale="The available evidence resolves the question.",
+        supporting_finding_ids=[finding_id],
+        supporting_evidence_ids=[" evidence-123 "],
+    )
+
+    assert assessment.supporting_finding_ids == [finding_id]
+    assert assessment.supporting_evidence_ids == ["evidence-123"]
+
+
+def test_question_resolution_assessment_rejects_duplicate_finding_ids():
+    finding_id = str(uuid4())
+
+    with pytest.raises(ValidationError, match="must not contain duplicates"):
+        QuestionResolutionAssessment(
+            rationale="Supported.",
+            supporting_finding_ids=[finding_id, finding_id],
+            supporting_evidence_ids=["evidence-123"],
+        )
+
+
+def test_question_resolution_assessment_rejects_duplicate_evidence_ids():
+    with pytest.raises(ValidationError, match="must not contain duplicates"):
+        QuestionResolutionAssessment(
+            rationale="Supported.",
+            supporting_finding_ids=[str(uuid4())],
+            supporting_evidence_ids=["evidence-123", "evidence-123"],
+        )
+
+
+def test_question_resolution_assessment_rejects_blank_rationale():
+    with pytest.raises(ValidationError, match="must not be blank"):
+        QuestionResolutionAssessment(
+            rationale="  ",
+            supporting_finding_ids=[str(uuid4())],
+            supporting_evidence_ids=["evidence-123"],
+        )
+
+
+def test_non_blocking_question_assessment_rejects_resolved_status():
+    with pytest.raises(ValidationError, match="must not have RESOLVED"):
+        NonBlockingQuestionAssessment(
+            question_id=str(uuid4()),
+            status=QuestionStatus.RESOLVED,
+            rationale="This question is supposedly non-blocking.",
+        )
+
+
+def test_non_blocking_question_assessment_rejects_blank_rationale():
+    with pytest.raises(ValidationError, match="must not be blank"):
+        NonBlockingQuestionAssessment(
+            question_id=str(uuid4()),
+            status=QuestionStatus.OPEN,
+            rationale="  ",
+        )
+
+
+def test_completion_assessment_accepts_unresolved_questions():
+    question_id = str(uuid4())
+
+    assessment = InvestigationCompletionAssessment(
+        objective_satisfaction_rationale=("The original objective has been satisfied."),
+        supporting_finding_ids=[str(uuid4())],
+        supporting_evidence_ids=["evidence-123"],
+        non_blocking_questions=[
+            {
+                "question_id": question_id,
+                "status": QuestionStatus.PARTIALLY_RESOLVED,
+                "rationale": "The remaining detail does not affect the objective.",
+            }
+        ],
+    )
+
+    assert assessment.non_blocking_questions[0].question_id == question_id
+    assert (
+        assessment.non_blocking_questions[0].status == QuestionStatus.PARTIALLY_RESOLVED
+    )
+
+
+def test_completion_assessment_rejects_duplicate_non_blocking_questions():
+    question_id = str(uuid4())
+
+    with pytest.raises(
+        ValidationError,
+        match="Non-blocking Question IDs must not contain duplicates",
+    ):
+        InvestigationCompletionAssessment(
+            objective_satisfaction_rationale="Objective satisfied.",
+            supporting_finding_ids=[str(uuid4())],
+            supporting_evidence_ids=["evidence-123"],
+            non_blocking_questions=[
+                {
+                    "question_id": question_id,
+                    "status": QuestionStatus.OPEN,
+                    "rationale": "Reason one.",
+                },
+                {
+                    "question_id": question_id,
+                    "status": QuestionStatus.BLOCKED,
+                    "rationale": "Reason two.",
+                },
+            ],
+        )
+
+
+def test_completion_assessment_rejects_duplicate_supporting_findings():
+    finding_id = str(uuid4())
+
+    with pytest.raises(ValidationError, match="must not contain duplicates"):
+        InvestigationCompletionAssessment(
+            objective_satisfaction_rationale="Objective satisfied.",
+            supporting_finding_ids=[finding_id, finding_id],
+            supporting_evidence_ids=["evidence-123"],
+        )
+
+
+def test_completion_assessment_rejects_duplicate_supporting_evidence():
+    with pytest.raises(ValidationError, match="must not contain duplicates"):
+        InvestigationCompletionAssessment(
+            objective_satisfaction_rationale="Objective satisfied.",
+            supporting_finding_ids=[str(uuid4())],
+            supporting_evidence_ids=["evidence-123", "evidence-123"],
+        )
+
+
+def test_completion_assessment_rejects_blank_objective_rationale():
+    with pytest.raises(ValidationError, match="must not be blank"):
+        InvestigationCompletionAssessment(
+            objective_satisfaction_rationale="  ",
+            supporting_finding_ids=[str(uuid4())],
+            supporting_evidence_ids=["evidence-123"],
         )

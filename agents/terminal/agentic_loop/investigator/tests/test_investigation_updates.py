@@ -21,6 +21,14 @@ from agents.terminal.agentic_loop.investigator.investigation_updates import (
     apply_investigation_update,
 )
 
+def _proposal(**overrides) -> InvestigationUpdateProposal:
+    payload = {
+        "proposal_id": str(uuid4()),
+        "expected_revision": 0,
+        "source_event_ids": [str(uuid4())],
+    }
+    payload.update(overrides)
+    return InvestigationUpdateProposal(**payload)
 
 def _investigation() -> Investigation:
     question = InvestigationQuestion(
@@ -43,11 +51,11 @@ def _investigation() -> Investigation:
 
 def test_update_proposal_requires_at_least_one_change():
     with pytest.raises(ValidationError, match="at least one change"):
-        InvestigationUpdateProposal()
+        _proposal()
 
 
 def test_update_proposal_normalizes_and_rejects_duplicate_questions():
-    proposal = InvestigationUpdateProposal(
+    proposal = _proposal(
         add_questions=[
             "  Which database is configured? ",
             "Is the database reachable?",
@@ -60,7 +68,7 @@ def test_update_proposal_normalizes_and_rejects_duplicate_questions():
     ]
 
     with pytest.raises(ValidationError, match="duplicates"):
-        InvestigationUpdateProposal(
+        _proposal(
             add_questions=[
                 "Which database is configured?",
                 " which database is configured? ",
@@ -91,7 +99,7 @@ def test_update_adds_questions_without_mutating_original():
 
     original_dump = investigation.model_dump(mode="json")
 
-    proposal = InvestigationUpdateProposal(
+    proposal = _proposal(
         add_questions=[
             "Which database host is configured?",
             "Which port is being used?",
@@ -130,7 +138,7 @@ def test_update_adds_questions_without_mutating_original():
 def test_update_rejects_question_already_present():
     investigation = _investigation()
 
-    proposal = InvestigationUpdateProposal(
+    proposal = _proposal(
         add_questions=[
             "  WHY IS DATABASE CONNECTIVITY FAILING?  "
         ]
@@ -149,7 +157,7 @@ def test_update_adds_finding_with_deterministic_status_and_references():
     question_id = investigation.questions[0].question_id
     existing_finding_id = investigation.findings[0].finding_id
 
-    proposal = InvestigationUpdateProposal(
+    proposal = _proposal(
         add_findings=[
             InvestigationFindingProposal(
                 content="The configured database port is 5432.",
@@ -180,7 +188,7 @@ def test_update_adds_finding_with_deterministic_status_and_references():
 def test_update_rejects_finding_with_unknown_question_reference():
     investigation = _investigation()
 
-    proposal = InvestigationUpdateProposal(
+    proposal = _proposal(
         add_findings=[
             InvestigationFindingProposal(
                 content="A finding.",
@@ -199,7 +207,7 @@ def test_update_rejects_finding_with_unknown_question_reference():
 def test_update_rejects_finding_with_unknown_related_finding_reference():
     investigation = _investigation()
 
-    proposal = InvestigationUpdateProposal(
+    proposal = _proposal(
         add_findings=[
             InvestigationFindingProposal(
                 content="A finding.",
@@ -220,7 +228,7 @@ def test_update_rejects_finding_with_unknown_related_finding_reference():
 
 def test_update_rejects_status_changes_in_proposal():
     with pytest.raises(ValidationError):
-        InvestigationUpdateProposal(
+        _proposal(
             add_questions=["A new question."],
             investigation_status=InvestigationStatus.COMPLETED,
         )
@@ -246,7 +254,7 @@ def test_update_rejects_non_active_investigation(status):
         update={"status": status}
     )
 
-    proposal = InvestigationUpdateProposal(
+    proposal = _proposal(
         add_questions=["A new question."]
     )
 
@@ -268,7 +276,7 @@ def test_update_revalidates_current_aggregate_before_applying():
     # Simulate an invalid direct mutation outside the update boundary.
     investigation.findings.append(invalid_finding)
 
-    proposal = InvestigationUpdateProposal(
+    proposal = _proposal(
         add_questions=["A new question."]
     )
 
@@ -282,7 +290,7 @@ def test_update_requires_validated_models():
     with pytest.raises(TypeError, match="must be an Investigation"):
         apply_investigation_update(
             investigation={},
-            proposal=InvestigationUpdateProposal(
+            proposal=_proposal(
                 add_questions=["A question."]
             ),
         )

@@ -91,6 +91,99 @@ class QuestionResolutionAssessment(BaseModel):
 
         return value
 
+class NonBlockingQuestionAssessment(BaseModel):
+    """Why an unresolved Question does not block objective completion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question_id: str
+    status: QuestionStatus
+    rationale: str = Field(min_length=1)
+
+    @field_validator("question_id", mode="before")
+    @classmethod
+    def validate_question_id(cls, value: object) -> str:
+        return _normalize_uuid(value)
+
+    @field_validator("rationale")
+    @classmethod
+    def validate_rationale(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Rationale must not be blank.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_unresolved_status(self) -> NonBlockingQuestionAssessment:
+        if self.status == QuestionStatus.RESOLVED:
+            raise ValueError(
+                "A non-blocking Question must not have RESOLVED status."
+            )
+        return self
+
+
+class InvestigationCompletionAssessment(BaseModel):
+    """Typed evidence-backed assessment of objective satisfaction."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    objective_satisfaction_rationale: str = Field(min_length=1)
+    supporting_finding_ids: list[str] = Field(min_length=1)
+    supporting_evidence_ids: list[str] = Field(min_length=1)
+    non_blocking_questions: list[NonBlockingQuestionAssessment] = Field(
+        default_factory=list
+    )
+
+    @field_validator("objective_satisfaction_rationale")
+    @classmethod
+    def validate_rationale(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Objective satisfaction rationale must not be blank.")
+        return value
+
+    @field_validator("supporting_finding_ids", mode="before")
+    @classmethod
+    def validate_finding_ids(cls, values: object) -> list[str]:
+        if not isinstance(values, (list, tuple)):
+            raise ValueError("Supporting Finding IDs must be a list.")
+
+        normalized = [_normalize_uuid(value) for value in values]
+
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Supporting Finding IDs must not contain duplicates.")
+
+        return normalized
+
+    @field_validator("supporting_evidence_ids")
+    @classmethod
+    def validate_evidence_ids(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+
+        if any(not value for value in normalized):
+            raise ValueError("Supporting Evidence IDs must not be blank.")
+
+        if len(normalized) != len(set(normalized)):
+            raise ValueError(
+                "Supporting Evidence IDs must not contain duplicates."
+            )
+
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_non_blocking_questions(
+        self,
+    ) -> InvestigationCompletionAssessment:
+        question_ids = [
+            item.question_id for item in self.non_blocking_questions
+        ]
+
+        if len(question_ids) != len(set(question_ids)):
+            raise ValueError(
+                "Non-blocking Question IDs must not contain duplicates."
+            )
+
+        return self
 
 class InvestigationQuestion(BaseModel):
     """An information need that contributes to an investigation objective."""

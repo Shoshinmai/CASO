@@ -3134,3 +3134,25 @@ Invalid proposals, stale revisions, proposal-ID/fingerprint conflicts, invalid r
 This keeps the success path unambiguous and consistent with the existing exception-oriented application boundary. A small, specific exception hierarchy is preferred over generic `ValueError` handling. Exact exception class names and hierarchy remain implementation details to be defined during implementation.
 
 This decision does not alter the accepted lifecycle, transition, provenance, revision, idempotency, or ledger semantics in Section 19.22. It does not introduce persistence, concurrency coordination, or runtime-graph integration.
+
+## 19.28 Patch 6 design decision: validation dependency contract
+
+**Decision: inject two narrow validation dependencies into the deterministic application boundary.**
+
+The application boundary receives separate validators for source events and Evidence references:
+
+1. **Source-event validator** — verifies that each referenced source event exists and belongs to the relevant Investigation/thread.
+2. **Evidence validator** — verifies that each referenced Evidence record exists and satisfies the required Investigation/thread ownership constraints.
+
+The validators are supplied to `apply_investigation_update()`; the application boundary must not perform direct database access or rely on global state to resolve these references.
+
+The dependency contract is:
+
+- Successful validation returns normally.
+- Failed validation raises a specific typed exception.
+- The application boundary owns validation orchestration, candidate construction, and complete candidate-state validation.
+- Validators do not mutate the Investigation aggregate.
+
+This keeps deterministic domain application testable and allows a future persistence layer to provide database-backed validation without moving persistence concerns into the application function. It does not introduce database persistence, concurrency coordination, or runtime-graph integration.
+
+**Decision status: AGREED.** The next Patch 6 design decision should address exact idempotency replay semantics and the data that must be retained to reproduce an accepted result.

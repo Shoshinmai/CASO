@@ -3264,3 +3264,48 @@ Recommended implementation order:
 6. Migrate and expand focused tests for success, rejection, atomicity, revision conflicts, exact replay, validators, transitions, and generated metadata.
 
 The implementation remains an in-memory deterministic application boundary only. Durable database transactions, cross-process concurrency coordination, event delivery/workers, and runtime-graph integration remain deferred.
+
+### 19.32 Step 1 defect-correction review and implementation sequence
+
+The implementation sequence was revisited after the Patch 6 readiness review. The original ordering in Section 19.31 moved directly into application result and dependency types before correcting defects already present in the Question transition foundation. The agreed sequence is therefore revised: **correct existing defects first, then build the application boundary on top of a sound transition foundation.**
+
+#### A. Step 1 — existing defect correction
+
+The Question transition helper in `agents/terminal/agentic_loop/investigator/investigation_transitions.py` was reviewed against the proposal schema and the accepted Question lifecycle contract.
+
+The following corrections were applied by the implementer:
+
+1. **Blocker field mismatch:** the helper now reads `proposal.blocker_description`, matching `QuestionTransitionProposal`, rather than the nonexistent `proposal.blocker`.
+2. **Partial-resolution Finding references:** `PARTIALLY_RESOLVED` now checks that every linked Finding exists in the Investigation and links to the Question being transitioned.
+3. **Transition-specific field applicability:** `blocker_resolution` is rejected unless the current Question is BLOCKED; reopening details are rejected unless the current Question is RESOLVED; reopening Evidence references require a reopening reason.
+
+A follow-up source review confirmed that the helper's remaining transition preconditions align with the accepted matrix:
+
+- Leaving BLOCKED for IN_PROGRESS, PARTIALLY_RESOLVED, or RESOLVED requires `blocker_resolution`.
+- Leaving RESOLVED for IN_PROGRESS, PARTIALLY_RESOLVED, or BLOCKED requires `reopening_reason`.
+- PARTIALLY_RESOLVED requires linked Findings and a non-empty remaining gap, and linked Findings must exist and reference the Question.
+- RESOLVED requires a typed resolution assessment; its supporting Findings must exist, link to the Question, and be SUPPORTED, and the assessment's Evidence IDs must be drawn from those Findings' Evidence references.
+- BLOCKED requires a concrete `blocker_description`.
+
+No additional defect was identified in the reviewed Question transition helper for the accepted transition matrix. The transition matrix itself remains unchanged.
+
+#### B. Validation boundary retained
+
+This Step 1 review does not move external reference ownership checks into the transition helper. Source-event existence/ownership and Evidence existence/ownership remain responsibilities of the separately injected application-boundary validators accepted in Section 19.28.
+
+The review also does not change the candidate-aggregate sequencing requirement. When the complete application boundary is implemented, transition validation must operate against the appropriate candidate state so that cross-entity invariants reflect all accepted changes in the proposal. That broader integration remains part of the later atomic-application work.
+
+#### C. Agreed implementation sequence
+
+The implementation work will proceed in this order:
+
+1. **Step 1 — Fix existing defects:** correct and review the existing transition/proposal foundation before introducing new application-boundary structures.
+2. **Step 2 — Complete the transition foundation:** implement and validate the remaining Finding and Investigation transition behavior and the complete candidate-state transition invariants required by Section 19.22.
+3. **Step 3 — Complete the application contract types:** define the typed successful result, focused exception hierarchy, immutable lifecycle/transition ledger records, and idempotency record/result snapshot types.
+4. **Step 4 — Introduce application dependencies:** inject separate source-event and Evidence validators, an ID generator, and a clock.
+5. **Step 5 — Implement deterministic atomic application:** implement fingerprinting and replay ordering, revision checks, non-mutating candidate construction, additions and transitions, complete candidate validation, one revision increment, and ledger generation.
+6. **Step 6 — Test the completed Step 1–5 implementation:** migrate existing tests and add focused regression, lifecycle, reference-validation, revision, idempotency, ledger, and non-mutation coverage. Testing is intentionally being run after the Step 1 correction work is complete, rather than between individual Step 1 patches.
+
+This order changes implementation sequencing only. It does not change the accepted domain lifecycle, proposal envelope, provenance, revision, idempotency, ledger, or persistence-boundary semantics in Section 19.22, nor the design decisions in Sections 19.26–19.30. Database persistence, cross-process concurrency coordination, event delivery/workers, and runtime-graph integration remain deferred.
+
+**Status:** Step 1 source corrections have been applied and reviewed against the accepted Question transition contract. The focused test suite has not yet been rerun; verification is deferred until the agreed Step 1 correction work is complete.

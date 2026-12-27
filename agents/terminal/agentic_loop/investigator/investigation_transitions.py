@@ -128,6 +128,25 @@ class QuestionTransitionRecord:
 
     resolution_assessment: QuestionResolutionAssessment | None = None
 
+@dataclass(frozen=True)
+class FindingTransitionRecord:
+    """Immutable history record for one Finding status transition."""
+
+    investigation_id: str
+    finding_id: str
+
+    from_status: FindingStatus
+    to_status: FindingStatus
+
+    rationale: str
+    source_event_ids: tuple[str, ...]
+
+    resulting_revision: int
+
+    supporting_evidence_ids: tuple[str, ...] = ()
+    contradicting_evidence_ids: tuple[str, ...] = ()
+    invalidating_evidence_ids: tuple[str, ...] = ()
+    replacement_finding_id: str | None = None
 
 def validate_question_transition(
     *,

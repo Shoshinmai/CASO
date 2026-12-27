@@ -6,14 +6,17 @@ from typing import Protocol
 from agents.terminal.agentic_loop.investigator.investigation_models import (
     FindingStatus,
     Investigation,
+    InvestigationCompletionAssessment,
     InvestigationFinding,
     InvestigationQuestion,
+    InvestigationStatus,
     QuestionResolutionAssessment,
     QuestionStatus,
 )
 
 from agents.terminal.agentic_loop.investigator.investigation_proposals import (
     FindingTransitionProposal,
+    InvestigationTransitionProposal,
     QuestionTransitionProposal,
 )
 
@@ -63,34 +66,65 @@ FINDING_TRANSITIONS: dict[
     FindingStatus,
     frozenset[FindingStatus],
 ] = {
-    FindingStatus.PROPOSED: frozenset({
-        FindingStatus.TENTATIVE,
-        FindingStatus.SUPPORTED,
-        FindingStatus.CONTESTED,
-        FindingStatus.SUPERSEDED,
-        FindingStatus.RETRACTED,
-    }),
-    FindingStatus.TENTATIVE: frozenset({
-        FindingStatus.SUPPORTED,
-        FindingStatus.CONTESTED,
-        FindingStatus.SUPERSEDED,
-        FindingStatus.RETRACTED,
-    }),
-    FindingStatus.SUPPORTED: frozenset({
-        FindingStatus.TENTATIVE,
-        FindingStatus.CONTESTED,
-        FindingStatus.SUPERSEDED,
-        FindingStatus.RETRACTED,
-    }),
-    FindingStatus.CONTESTED: frozenset({
-        FindingStatus.TENTATIVE,
-        FindingStatus.SUPPORTED,
-        FindingStatus.SUPERSEDED,
-        FindingStatus.RETRACTED,
-    }),
+    FindingStatus.PROPOSED: frozenset(
+        {
+            FindingStatus.TENTATIVE,
+            FindingStatus.SUPPORTED,
+            FindingStatus.CONTESTED,
+            FindingStatus.SUPERSEDED,
+            FindingStatus.RETRACTED,
+        }
+    ),
+    FindingStatus.TENTATIVE: frozenset(
+        {
+            FindingStatus.SUPPORTED,
+            FindingStatus.CONTESTED,
+            FindingStatus.SUPERSEDED,
+            FindingStatus.RETRACTED,
+        }
+    ),
+    FindingStatus.SUPPORTED: frozenset(
+        {
+            FindingStatus.TENTATIVE,
+            FindingStatus.CONTESTED,
+            FindingStatus.SUPERSEDED,
+            FindingStatus.RETRACTED,
+        }
+    ),
+    FindingStatus.CONTESTED: frozenset(
+        {
+            FindingStatus.TENTATIVE,
+            FindingStatus.SUPPORTED,
+            FindingStatus.SUPERSEDED,
+            FindingStatus.RETRACTED,
+        }
+    ),
     FindingStatus.SUPERSEDED: frozenset(),
     FindingStatus.RETRACTED: frozenset(),
 }
+
+INVESTIGATION_TRANSITIONS: dict[
+    InvestigationStatus,
+    frozenset[InvestigationStatus],
+] = {
+    InvestigationStatus.ACTIVE: frozenset(
+        {
+            InvestigationStatus.BLOCKED,
+            InvestigationStatus.COMPLETED,
+            InvestigationStatus.FAILED,
+        }
+    ),
+    InvestigationStatus.BLOCKED: frozenset(
+        {
+            InvestigationStatus.ACTIVE,
+            InvestigationStatus.COMPLETED,
+            InvestigationStatus.FAILED,
+        }
+    ),
+    InvestigationStatus.COMPLETED: frozenset(),
+    InvestigationStatus.FAILED: frozenset(),
+}
+
 
 class InvestigationReferenceValidator(Protocol):
     """Application-boundary validation of external references."""
@@ -128,6 +162,7 @@ class QuestionTransitionRecord:
 
     resolution_assessment: QuestionResolutionAssessment | None = None
 
+
 @dataclass(frozen=True)
 class FindingTransitionRecord:
     """Immutable history record for one Finding status transition."""
@@ -147,6 +182,25 @@ class FindingTransitionRecord:
     contradicting_evidence_ids: tuple[str, ...] = ()
     invalidating_evidence_ids: tuple[str, ...] = ()
     replacement_finding_id: str | None = None
+
+@dataclass(frozen=True)
+class InvestigationTransitionRecord:
+    """Immutable history record for an Investigation lifecycle transition."""
+
+    investigation_id: str
+
+    from_status: InvestigationStatus
+    to_status: InvestigationStatus
+
+    rationale: str
+    source_event_ids: tuple[str, ...]
+
+    resulting_revision: int
+
+    blocker_description: str | None = None
+    affected_question_ids: tuple[str, ...] = ()
+    blocker_resolution: str | None = None
+    completion_assessment: InvestigationCompletionAssessment | None = None
 
 def validate_question_transition(
     *,
@@ -243,6 +297,7 @@ def validate_question_transition(
             if not proposal.reopening_reason:
                 raise ValueError("Leaving RESOLVED requires reopening_reason.")
 
+
 def validate_finding_transition(
     *,
     investigation: Investigation,
@@ -260,9 +315,7 @@ def validate_finding_transition(
 
     if target_status == FindingStatus.SUPPORTED:
         if not proposal.supporting_evidence_ids:
-            raise ValueError(
-                "SUPPORTED requires supporting Evidence IDs."
-            )
+            raise ValueError("SUPPORTED requires supporting Evidence IDs.")
 
         if current_status == FindingStatus.CONTESTED:
             if not proposal.rationale:
@@ -274,22 +327,16 @@ def validate_finding_transition(
 
     elif target_status == FindingStatus.CONTESTED:
         if not proposal.contradicting_evidence_ids:
-            raise ValueError(
-                "CONTESTED requires contradicting Evidence IDs."
-            )
+            raise ValueError("CONTESTED requires contradicting Evidence IDs.")
 
     elif target_status == FindingStatus.SUPERSEDED:
         replacement_id = proposal.replacement_finding_id
 
         if replacement_id is None:
-            raise ValueError(
-                "SUPERSEDED requires a replacement Finding."
-            )
+            raise ValueError("SUPERSEDED requires a replacement Finding.")
 
         if replacement_id == finding.finding_id:
-            raise ValueError(
-                "A Finding cannot supersede itself."
-            )
+            raise ValueError("A Finding cannot supersede itself.")
 
         replacement = next(
             (
@@ -302,21 +349,16 @@ def validate_finding_transition(
 
         if replacement is None:
             raise ValueError(
-                "Replacement Finding does not exist "
-                "in this Investigation."
+                "Replacement Finding does not exist " "in this Investigation."
             )
 
         if replacement.status not in {
             FindingStatus.TENTATIVE,
             FindingStatus.SUPPORTED,
         }:
-            raise ValueError(
-                "Replacement Finding must be TENTATIVE or SUPPORTED."
-            )
+            raise ValueError("Replacement Finding must be TENTATIVE or SUPPORTED.")
 
-        if not set(finding.question_ids).intersection(
-            replacement.question_ids
-        ):
+        if not set(finding.question_ids).intersection(replacement.question_ids):
             raise ValueError(
                 "Replacement Finding must share at least one "
                 "Question with the superseded Finding."
@@ -324,9 +366,8 @@ def validate_finding_transition(
 
     elif target_status == FindingStatus.RETRACTED:
         if not proposal.rationale.strip():
-            raise ValueError(
-                "RETRACTED requires a specific withdrawal rationale."
-            )
+            raise ValueError("RETRACTED requires a specific withdrawal rationale.")
+
 
 def _validate_resolution_assessment(
     *,
@@ -364,6 +405,130 @@ def _validate_resolution_assessment(
             "by its supporting Findings."
         )
 
+def _validate_completion_assessment(
+    *,
+    investigation: Investigation,
+    assessment: InvestigationCompletionAssessment,
+) -> None:
+    findings_by_id = {
+        finding.finding_id: finding
+        for finding in investigation.findings
+    }
+
+    supporting_findings = []
+
+    for finding_id in assessment.supporting_finding_ids:
+        finding = findings_by_id.get(finding_id)
+
+        if finding is None:
+            raise ValueError(
+                "Completion assessment references an unknown Finding."
+            )
+
+        if finding.status != FindingStatus.SUPPORTED:
+            raise ValueError(
+                "Completion assessment Findings must be SUPPORTED."
+            )
+
+        supporting_findings.append(finding)
+
+    available_evidence_ids = {
+        evidence_id
+        for finding in supporting_findings
+        for evidence_id in finding.evidence_ids
+    }
+
+    if not set(assessment.supporting_evidence_ids).issubset(
+        available_evidence_ids
+    ):
+        raise ValueError(
+            "Completion assessment Evidence must be referenced "
+            "by its supporting Findings."
+        )
+
+    unresolved_questions = {
+        question.question_id: question
+        for question in investigation.questions
+        if question.status != QuestionStatus.RESOLVED
+    }
+
+    assessed_questions = {
+        item.question_id: item
+        for item in assessment.non_blocking_questions
+    }
+
+    if set(assessed_questions) != set(unresolved_questions):
+        raise ValueError(
+            "Completion assessment must include every non-RESOLVED "
+            "Question exactly once and no other Questions."
+        )
+
+    for question_id, question in unresolved_questions.items():
+        assessment_item = assessed_questions[question_id]
+
+        if assessment_item.status != question.status:
+            raise ValueError(
+                "Non-blocking Question assessment status must match "
+                "the candidate Investigation Question status."
+            )
+            
+def validate_investigation_transition(
+    *,
+    investigation: Investigation,
+    proposal: InvestigationTransitionProposal,
+) -> None:
+    current_status = investigation.status
+    target_status = proposal.target_status
+
+    if target_status not in INVESTIGATION_TRANSITIONS[current_status]:
+        raise ValueError(
+            f"Illegal Investigation transition: "
+            f"{current_status.value} -> {target_status.value}."
+        )
+
+    if (
+        current_status != InvestigationStatus.BLOCKED
+        and proposal.blocker_resolution is not None
+    ):
+        raise ValueError(
+            "blocker_resolution is only valid when leaving BLOCKED."
+        )
+
+    if target_status == InvestigationStatus.ACTIVE:
+        if current_status == InvestigationStatus.BLOCKED:
+            if not proposal.blocker_resolution:
+                raise ValueError(
+                    "BLOCKED -> ACTIVE requires blocker_resolution."
+                )
+
+    elif target_status == InvestigationStatus.BLOCKED:
+        if not proposal.blocker_description:
+            raise ValueError(
+                "BLOCKED requires a concrete blocker_description."
+            )
+
+        question_ids = {
+            question.question_id
+            for question in investigation.questions
+        }
+
+        if not set(proposal.affected_question_ids).issubset(question_ids):
+            raise ValueError(
+                "BLOCKED references an unknown affected Question."
+            )
+
+    elif target_status == InvestigationStatus.COMPLETED:
+        assessment = proposal.completion_assessment
+
+        if assessment is None:
+            raise ValueError(
+                "COMPLETED requires a completion_assessment."
+            )
+
+        _validate_completion_assessment(
+            investigation=investigation,
+            assessment=assessment,
+        )
 
 def apply_question_transitions(
     *,
@@ -413,6 +578,7 @@ def apply_question_transitions(
 
     return questions, tuple(records)
 
+
 def apply_finding_transitions(
     *,
     investigation: Investigation,
@@ -424,25 +590,14 @@ def apply_finding_transitions(
 ]:
     """Apply Finding transitions to copies and return immutable records."""
 
-    findings = [
-        finding.model_copy(deep=True)
-        for finding in investigation.findings
-    ]
+    findings = [finding.model_copy(deep=True) for finding in investigation.findings]
 
-    findings_by_id = {
-        finding.finding_id: finding
-        for finding in findings
-    }
+    findings_by_id = {finding.finding_id: finding for finding in findings}
 
-    proposal_finding_ids = [
-        proposal.finding_id
-        for proposal in proposals
-    ]
+    proposal_finding_ids = [proposal.finding_id for proposal in proposals]
 
     if len(proposal_finding_ids) != len(set(proposal_finding_ids)):
-        raise ValueError(
-            "A Finding may have at most one transition per application."
-        )
+        raise ValueError("A Finding may have at most one transition per application.")
 
     records: list[FindingTransitionRecord] = []
 
@@ -450,9 +605,7 @@ def apply_finding_transitions(
         finding = findings_by_id.get(proposal.finding_id)
 
         if finding is None:
-            raise ValueError(
-                "Finding transition references an unknown Finding."
-            )
+            raise ValueError("Finding transition references an unknown Finding.")
 
         validate_finding_transition(
             investigation=investigation,
@@ -472,17 +625,48 @@ def apply_finding_transitions(
                 rationale=proposal.rationale,
                 source_event_ids=tuple(proposal.source_event_ids),
                 resulting_revision=resulting_revision,
-                supporting_evidence_ids=tuple(
-                    proposal.supporting_evidence_ids
-                ),
-                contradicting_evidence_ids=tuple(
-                    proposal.contradicting_evidence_ids
-                ),
-                invalidating_evidence_ids=tuple(
-                    proposal.invalidating_evidence_ids
-                ),
+                supporting_evidence_ids=tuple(proposal.supporting_evidence_ids),
+                contradicting_evidence_ids=tuple(proposal.contradicting_evidence_ids),
+                invalidating_evidence_ids=tuple(proposal.invalidating_evidence_ids),
                 replacement_finding_id=proposal.replacement_finding_id,
             )
         )
 
     return findings, tuple(records)
+
+def apply_investigation_transition(
+    *,
+    investigation: Investigation,
+    proposal: InvestigationTransitionProposal,
+    resulting_revision: int,
+) -> tuple[Investigation, InvestigationTransitionRecord]:
+    """Apply one lifecycle transition to a copied candidate Investigation."""
+
+    candidate = investigation.model_copy(deep=True)
+
+    validate_investigation_transition(
+        investigation=candidate,
+        proposal=proposal,
+    )
+
+    previous_status = candidate.status
+    candidate.status = proposal.target_status
+
+    record = InvestigationTransitionRecord(
+        investigation_id=candidate.investigation_id,
+        from_status=previous_status,
+        to_status=proposal.target_status,
+        rationale=proposal.rationale,
+        source_event_ids=tuple(proposal.source_event_ids),
+        resulting_revision=resulting_revision,
+        blocker_description=proposal.blocker_description,
+        affected_question_ids=tuple(proposal.affected_question_ids),
+        blocker_resolution=proposal.blocker_resolution,
+        completion_assessment=(
+            proposal.completion_assessment.model_copy(deep=True)
+            if proposal.completion_assessment is not None
+            else None
+        ),
+    )
+
+    return candidate, record

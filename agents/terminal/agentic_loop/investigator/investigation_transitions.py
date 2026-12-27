@@ -13,6 +13,7 @@ from agents.terminal.agentic_loop.investigator.investigation_models import (
 )
 
 from agents.terminal.agentic_loop.investigator.investigation_proposals import (
+    FindingTransitionProposal,
     QuestionTransitionProposal,
 )
 
@@ -58,6 +59,38 @@ QUESTION_TRANSITIONS: dict[
     ),
 }
 
+FINDING_TRANSITIONS: dict[
+    FindingStatus,
+    frozenset[FindingStatus],
+] = {
+    FindingStatus.PROPOSED: frozenset({
+        FindingStatus.TENTATIVE,
+        FindingStatus.SUPPORTED,
+        FindingStatus.CONTESTED,
+        FindingStatus.SUPERSEDED,
+        FindingStatus.RETRACTED,
+    }),
+    FindingStatus.TENTATIVE: frozenset({
+        FindingStatus.SUPPORTED,
+        FindingStatus.CONTESTED,
+        FindingStatus.SUPERSEDED,
+        FindingStatus.RETRACTED,
+    }),
+    FindingStatus.SUPPORTED: frozenset({
+        FindingStatus.TENTATIVE,
+        FindingStatus.CONTESTED,
+        FindingStatus.SUPERSEDED,
+        FindingStatus.RETRACTED,
+    }),
+    FindingStatus.CONTESTED: frozenset({
+        FindingStatus.TENTATIVE,
+        FindingStatus.SUPPORTED,
+        FindingStatus.SUPERSEDED,
+        FindingStatus.RETRACTED,
+    }),
+    FindingStatus.SUPERSEDED: frozenset(),
+    FindingStatus.RETRACTED: frozenset(),
+}
 
 class InvestigationReferenceValidator(Protocol):
     """Application-boundary validation of external references."""
@@ -191,6 +224,90 @@ def validate_question_transition(
             if not proposal.reopening_reason:
                 raise ValueError("Leaving RESOLVED requires reopening_reason.")
 
+def validate_finding_transition(
+    *,
+    investigation: Investigation,
+    finding: InvestigationFinding,
+    proposal: FindingTransitionProposal,
+) -> None:
+    current_status = finding.status
+    target_status = proposal.target_status
+
+    if target_status not in FINDING_TRANSITIONS[current_status]:
+        raise ValueError(
+            f"Illegal Finding transition: "
+            f"{current_status.value} -> {target_status.value}."
+        )
+
+    if target_status == FindingStatus.SUPPORTED:
+        if not proposal.supporting_evidence_ids:
+            raise ValueError(
+                "SUPPORTED requires supporting Evidence IDs."
+            )
+
+        if current_status == FindingStatus.CONTESTED:
+            if not proposal.rationale:
+                raise ValueError(
+                    "CONTESTED -> SUPPORTED requires an explanation "
+                    "of how the conflict was resolved or why it "
+                    "does not apply."
+                )
+
+    elif target_status == FindingStatus.CONTESTED:
+        if not proposal.contradicting_evidence_ids:
+            raise ValueError(
+                "CONTESTED requires contradicting Evidence IDs."
+            )
+
+    elif target_status == FindingStatus.SUPERSEDED:
+        replacement_id = proposal.replacement_finding_id
+
+        if replacement_id is None:
+            raise ValueError(
+                "SUPERSEDED requires a replacement Finding."
+            )
+
+        if replacement_id == finding.finding_id:
+            raise ValueError(
+                "A Finding cannot supersede itself."
+            )
+
+        replacement = next(
+            (
+                item
+                for item in investigation.findings
+                if item.finding_id == replacement_id
+            ),
+            None,
+        )
+
+        if replacement is None:
+            raise ValueError(
+                "Replacement Finding does not exist "
+                "in this Investigation."
+            )
+
+        if replacement.status not in {
+            FindingStatus.TENTATIVE,
+            FindingStatus.SUPPORTED,
+        }:
+            raise ValueError(
+                "Replacement Finding must be TENTATIVE or SUPPORTED."
+            )
+
+        if not set(finding.question_ids).intersection(
+            replacement.question_ids
+        ):
+            raise ValueError(
+                "Replacement Finding must share at least one "
+                "Question with the superseded Finding."
+            )
+
+    elif target_status == FindingStatus.RETRACTED:
+        if not proposal.rationale.strip():
+            raise ValueError(
+                "RETRACTED requires a specific withdrawal rationale."
+            )
 
 def _validate_resolution_assessment(
     *,

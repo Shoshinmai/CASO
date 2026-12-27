@@ -412,3 +412,77 @@ def apply_question_transitions(
         )
 
     return questions, tuple(records)
+
+def apply_finding_transitions(
+    *,
+    investigation: Investigation,
+    proposals: list[FindingTransitionProposal],
+    resulting_revision: int,
+) -> tuple[
+    list[InvestigationFinding],
+    tuple[FindingTransitionRecord, ...],
+]:
+    """Apply Finding transitions to copies and return immutable records."""
+
+    findings = [
+        finding.model_copy(deep=True)
+        for finding in investigation.findings
+    ]
+
+    findings_by_id = {
+        finding.finding_id: finding
+        for finding in findings
+    }
+
+    proposal_finding_ids = [
+        proposal.finding_id
+        for proposal in proposals
+    ]
+
+    if len(proposal_finding_ids) != len(set(proposal_finding_ids)):
+        raise ValueError(
+            "A Finding may have at most one transition per application."
+        )
+
+    records: list[FindingTransitionRecord] = []
+
+    for proposal in proposals:
+        finding = findings_by_id.get(proposal.finding_id)
+
+        if finding is None:
+            raise ValueError(
+                "Finding transition references an unknown Finding."
+            )
+
+        validate_finding_transition(
+            investigation=investigation,
+            finding=finding,
+            proposal=proposal,
+        )
+
+        previous_status = finding.status
+        finding.status = proposal.target_status
+
+        records.append(
+            FindingTransitionRecord(
+                investigation_id=investigation.investigation_id,
+                finding_id=finding.finding_id,
+                from_status=previous_status,
+                to_status=proposal.target_status,
+                rationale=proposal.rationale,
+                source_event_ids=tuple(proposal.source_event_ids),
+                resulting_revision=resulting_revision,
+                supporting_evidence_ids=tuple(
+                    proposal.supporting_evidence_ids
+                ),
+                contradicting_evidence_ids=tuple(
+                    proposal.contradicting_evidence_ids
+                ),
+                invalidating_evidence_ids=tuple(
+                    proposal.invalidating_evidence_ids
+                ),
+                replacement_finding_id=proposal.replacement_finding_id,
+            )
+        )
+
+    return findings, tuple(records)

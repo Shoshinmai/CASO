@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -17,37 +16,46 @@ from agents.terminal.agentic_loop.investigator.investigation_proposals import (
     QuestionTransitionProposal,
 )
 
-
 QUESTION_TRANSITIONS: dict[
     QuestionStatus,
     frozenset[QuestionStatus],
 ] = {
-    QuestionStatus.OPEN: frozenset({
-        QuestionStatus.IN_PROGRESS,
-        QuestionStatus.PARTIALLY_RESOLVED,
-        QuestionStatus.RESOLVED,
-        QuestionStatus.BLOCKED,
-    }),
-    QuestionStatus.IN_PROGRESS: frozenset({
-        QuestionStatus.PARTIALLY_RESOLVED,
-        QuestionStatus.RESOLVED,
-        QuestionStatus.BLOCKED,
-    }),
-    QuestionStatus.PARTIALLY_RESOLVED: frozenset({
-        QuestionStatus.IN_PROGRESS,
-        QuestionStatus.RESOLVED,
-        QuestionStatus.BLOCKED,
-    }),
-    QuestionStatus.BLOCKED: frozenset({
-        QuestionStatus.IN_PROGRESS,
-        QuestionStatus.PARTIALLY_RESOLVED,
-        QuestionStatus.RESOLVED,
-    }),
-    QuestionStatus.RESOLVED: frozenset({
-        QuestionStatus.IN_PROGRESS,
-        QuestionStatus.PARTIALLY_RESOLVED,
-        QuestionStatus.BLOCKED,
-    }),
+    QuestionStatus.OPEN: frozenset(
+        {
+            QuestionStatus.IN_PROGRESS,
+            QuestionStatus.PARTIALLY_RESOLVED,
+            QuestionStatus.RESOLVED,
+            QuestionStatus.BLOCKED,
+        }
+    ),
+    QuestionStatus.IN_PROGRESS: frozenset(
+        {
+            QuestionStatus.PARTIALLY_RESOLVED,
+            QuestionStatus.RESOLVED,
+            QuestionStatus.BLOCKED,
+        }
+    ),
+    QuestionStatus.PARTIALLY_RESOLVED: frozenset(
+        {
+            QuestionStatus.IN_PROGRESS,
+            QuestionStatus.RESOLVED,
+            QuestionStatus.BLOCKED,
+        }
+    ),
+    QuestionStatus.BLOCKED: frozenset(
+        {
+            QuestionStatus.IN_PROGRESS,
+            QuestionStatus.PARTIALLY_RESOLVED,
+            QuestionStatus.RESOLVED,
+        }
+    ),
+    QuestionStatus.RESOLVED: frozenset(
+        {
+            QuestionStatus.IN_PROGRESS,
+            QuestionStatus.PARTIALLY_RESOLVED,
+            QuestionStatus.BLOCKED,
+        }
+    ),
 }
 
 
@@ -59,8 +67,7 @@ class InvestigationReferenceValidator(Protocol):
         *,
         investigation_id: str,
         event_ids: set[str],
-    ) -> None:
-        ...
+    ) -> None: ...
 
     def validate_evidence_references(
         self,
@@ -68,8 +75,7 @@ class InvestigationReferenceValidator(Protocol):
         investigation_id: str,
         thread_id: str,
         evidence_ids: set[str],
-    ) -> None:
-        ...
+    ) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -105,55 +111,68 @@ def validate_question_transition(
             f"{current_status.value} -> {target_status.value}."
         )
 
+    if (
+        current_status != QuestionStatus.BLOCKED
+        and proposal.blocker_resolution is not None
+    ):
+        raise ValueError("blocker_resolution is only valid when leaving BLOCKED.")
+
+    if current_status != QuestionStatus.RESOLVED and (
+        proposal.reopening_reason is not None or proposal.reopening_evidence_ids
+    ):
+        raise ValueError("Reopening details are only valid when leaving RESOLVED.")
+
+    if proposal.reopening_evidence_ids and not proposal.reopening_reason:
+        raise ValueError("Reopening Evidence requires a reopening_reason.")
+
     if target_status == QuestionStatus.IN_PROGRESS:
         if current_status == QuestionStatus.BLOCKED:
             if not proposal.blocker_resolution:
-                raise ValueError(
-                    "Leaving BLOCKED requires blocker_resolution."
-                )
+                raise ValueError("Leaving BLOCKED requires blocker_resolution.")
 
         if current_status == QuestionStatus.RESOLVED:
             if not proposal.reopening_reason:
-                raise ValueError(
-                    "Leaving RESOLVED requires reopening_reason."
-                )
+                raise ValueError("Leaving RESOLVED requires reopening_reason.")
 
     elif target_status == QuestionStatus.PARTIALLY_RESOLVED:
         if not proposal.linked_finding_ids:
-            raise ValueError(
-                "PARTIALLY_RESOLVED requires linked Findings."
-            )
+            raise ValueError("PARTIALLY_RESOLVED requires linked Findings.")
 
         if not proposal.remaining_gap:
-            raise ValueError(
-                "PARTIALLY_RESOLVED requires remaining_gap."
-            )
+            raise ValueError("PARTIALLY_RESOLVED requires remaining_gap.")
+
+        findings_by_id = {
+            finding.finding_id: finding for finding in investigation.findings
+        }
+
+        for finding_id in proposal.linked_finding_ids:
+            finding = findings_by_id.get(finding_id)
+
+            if finding is None:
+                raise ValueError("PARTIALLY_RESOLVED references an unknown Finding.")
+
+            if question.question_id not in finding.question_ids:
+                raise ValueError(
+                    "PARTIALLY_RESOLVED Findings must link to the Question."
+                )
 
         if current_status == QuestionStatus.BLOCKED:
             if not proposal.blocker_resolution:
-                raise ValueError(
-                    "Leaving BLOCKED requires blocker_resolution."
-                )
+                raise ValueError("Leaving BLOCKED requires blocker_resolution.")
 
         if current_status == QuestionStatus.RESOLVED:
             if not proposal.reopening_reason:
-                raise ValueError(
-                    "Leaving RESOLVED requires reopening_reason."
-                )
+                raise ValueError("Leaving RESOLVED requires reopening_reason.")
 
     elif target_status == QuestionStatus.RESOLVED:
         assessment = proposal.resolution_assessment
 
         if assessment is None:
-            raise ValueError(
-                "RESOLVED requires a resolution_assessment."
-            )
+            raise ValueError("RESOLVED requires a resolution_assessment.")
 
         if current_status == QuestionStatus.BLOCKED:
             if not proposal.blocker_resolution:
-                raise ValueError(
-                    "Leaving BLOCKED requires blocker_resolution."
-                )
+                raise ValueError("Leaving BLOCKED requires blocker_resolution.")
 
         if current_status == QuestionStatus.RESOLVED:
             raise ValueError("A no-op RESOLVED transition is not allowed.")
@@ -165,14 +184,12 @@ def validate_question_transition(
         )
 
     elif target_status == QuestionStatus.BLOCKED:
-        if not proposal.blocker:
+        if not proposal.blocker_description:
             raise ValueError("BLOCKED requires a concrete blocker.")
 
         if current_status == QuestionStatus.RESOLVED:
             if not proposal.reopening_reason:
-                raise ValueError(
-                    "Leaving RESOLVED requires reopening_reason."
-                )
+                raise ValueError("Leaving RESOLVED requires reopening_reason.")
 
 
 def _validate_resolution_assessment(
@@ -181,10 +198,7 @@ def _validate_resolution_assessment(
     question: InvestigationQuestion,
     assessment: QuestionResolutionAssessment,
 ) -> None:
-    findings_by_id = {
-        finding.finding_id: finding
-        for finding in investigation.findings
-    }
+    findings_by_id = {finding.finding_id: finding for finding in investigation.findings}
 
     supporting_findings: list[InvestigationFinding] = []
 
@@ -192,19 +206,13 @@ def _validate_resolution_assessment(
         finding = findings_by_id.get(finding_id)
 
         if finding is None:
-            raise ValueError(
-                "Resolution assessment references an unknown Finding."
-            )
+            raise ValueError("Resolution assessment references an unknown Finding.")
 
         if question.question_id not in finding.question_ids:
-            raise ValueError(
-                "Resolution assessment Finding must link to the Question."
-            )
+            raise ValueError("Resolution assessment Finding must link to the Question.")
 
         if finding.status != FindingStatus.SUPPORTED:
-            raise ValueError(
-                "Resolution assessment Findings must be SUPPORTED."
-            )
+            raise ValueError("Resolution assessment Findings must be SUPPORTED.")
 
         supporting_findings.append(finding)
 
@@ -214,9 +222,7 @@ def _validate_resolution_assessment(
         for evidence_id in finding.evidence_ids
     }
 
-    if not set(assessment.supporting_evidence_ids).issubset(
-        available_evidence_ids
-    ):
+    if not set(assessment.supporting_evidence_ids).issubset(available_evidence_ids):
         raise ValueError(
             "Resolution assessment Evidence must be referenced "
             "by its supporting Findings."
@@ -234,15 +240,9 @@ def apply_question_transitions(
 ]:
     """Apply transitions to copied Questions and return ledger records."""
 
-    questions = [
-        question.model_copy(deep=True)
-        for question in investigation.questions
-    ]
+    questions = [question.model_copy(deep=True) for question in investigation.questions]
 
-    questions_by_id = {
-        question.question_id: question
-        for question in questions
-    }
+    questions_by_id = {question.question_id: question for question in questions}
 
     records: list[QuestionTransitionRecord] = []
 
@@ -250,9 +250,7 @@ def apply_question_transitions(
         question = questions_by_id.get(proposal.question_id)
 
         if question is None:
-            raise ValueError(
-                "Question transition references an unknown Question."
-            )
+            raise ValueError("Question transition references an unknown Question.")
 
         validate_question_transition(
             investigation=investigation,

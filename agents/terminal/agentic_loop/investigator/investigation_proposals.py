@@ -291,31 +291,85 @@ class FindingTransitionProposal(BaseModel):
     @classmethod
     def validate_rationale(cls, value: str) -> str:
         return _normalize_required_text(value, field_name="Rationale")
-
+    
     @model_validator(mode="after")
     def validate_transition_payload(self) -> FindingTransitionProposal:
         if self.target_status == FindingStatus.PROPOSED:
-            raise ValueError("A Finding transition must not target PROPOSED.")
-        if (
-            self.target_status == FindingStatus.SUPPORTED
-            and not self.supporting_evidence_ids
-        ):
-            raise ValueError("SUPPORTED requires supporting Evidence IDs.")
+            raise ValueError(
+                "A Finding transition must not target PROPOSED."
+            )
 
-        if (
-            self.target_status == FindingStatus.CONTESTED
-            and not self.contradicting_evidence_ids
-        ):
-            raise ValueError("CONTESTED requires contradicting Evidence IDs.")
+        if self.target_status == FindingStatus.SUPPORTED:
+            if not self.supporting_evidence_ids:
+                raise ValueError(
+                    "SUPPORTED requires supporting Evidence IDs."
+                )
+
+            if self.contradicting_evidence_ids:
+                raise ValueError(
+                    "contradicting_evidence_ids are not valid "
+                    "for SUPPORTED."
+                )
+
+            if self.invalidating_evidence_ids:
+                raise ValueError(
+                    "invalidating_evidence_ids are not valid "
+                    "for SUPPORTED."
+                )
+
+        elif self.target_status == FindingStatus.CONTESTED:
+            if not self.contradicting_evidence_ids:
+                raise ValueError(
+                    "CONTESTED requires contradicting Evidence IDs."
+                )
+
+            if self.supporting_evidence_ids:
+                raise ValueError(
+                    "supporting_evidence_ids are not valid "
+                    "for CONTESTED."
+                )
+
+            if self.invalidating_evidence_ids:
+                raise ValueError(
+                    "invalidating_evidence_ids are not valid "
+                    "for CONTESTED."
+                )
+
+        elif self.target_status == FindingStatus.RETRACTED:
+            if self.supporting_evidence_ids:
+                raise ValueError(
+                    "supporting_evidence_ids are not valid "
+                    "for RETRACTED."
+                )
+
+            if self.contradicting_evidence_ids:
+                raise ValueError(
+                    "contradicting_evidence_ids are not valid "
+                    "for RETRACTED."
+                )
+
+        else:
+            if (
+                self.supporting_evidence_ids
+                or self.contradicting_evidence_ids
+                or self.invalidating_evidence_ids
+            ):
+                raise ValueError(
+                    "Evidence references are not valid for this "
+                    "Finding transition target."
+                )
 
         if self.target_status == FindingStatus.SUPERSEDED:
             if self.replacement_finding_id is None:
-                raise ValueError("SUPERSEDED requires replacement_finding_id.")
+                raise ValueError(
+                    "SUPERSEDED requires replacement_finding_id."
+                )
         elif self.replacement_finding_id is not None:
-            raise ValueError("replacement_finding_id is only valid for SUPERSEDED.")
+            raise ValueError(
+                "replacement_finding_id is only valid for SUPERSEDED."
+            )
 
         return self
-
 
 class InvestigationTransitionProposal(BaseModel):
     """Untrusted intent to transition the Investigation lifecycle."""

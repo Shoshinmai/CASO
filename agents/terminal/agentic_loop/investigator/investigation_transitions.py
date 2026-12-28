@@ -616,6 +616,21 @@ def apply_finding_transitions(
         previous_status = finding.status
         finding.status = proposal.target_status
 
+        transition_evidence_ids = (
+            *proposal.supporting_evidence_ids,
+            *proposal.contradicting_evidence_ids,
+            *proposal.invalidating_evidence_ids,
+        )
+
+        finding.evidence_ids = list(
+            dict.fromkeys(
+                [
+                    *finding.evidence_ids,
+                    *transition_evidence_ids,
+                ]
+            )
+        )
+
         records.append(
             FindingTransitionRecord(
                 investigation_id=investigation.investigation_id,

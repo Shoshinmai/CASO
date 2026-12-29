@@ -608,6 +608,45 @@ def validate_candidate_investigation(
             )
 
     # ------------------------------------------------------
+    # Transition and assessment references may only target
+    # Findings that existed before this proposal.
+    # ------------------------------------------------------
+
+    for transition in proposal.question_transitions:
+        referenced_finding_ids = set(transition.linked_finding_ids)
+
+        if transition.resolution_assessment is not None:
+            referenced_finding_ids.update(
+                transition.resolution_assessment.supporting_finding_ids
+            )
+
+        if not referenced_finding_ids.issubset(original_finding_ids):
+            raise ValueError(
+                "Question transitions and resolution assessments "
+                "may only reference pre-existing Findings."
+            )
+
+    for transition in proposal.finding_transitions:
+        if (
+            transition.replacement_finding_id is not None
+            and transition.replacement_finding_id not in original_finding_ids
+        ):
+            raise ValueError(
+                "A replacement Finding must exist before the proposal."
+            )
+
+    if proposal.investigation_transition is not None:
+        assessment = proposal.investigation_transition.completion_assessment
+
+        if assessment is not None and not set(
+            assessment.supporting_finding_ids
+        ).issubset(original_finding_ids):
+            raise ValueError(
+                "Investigation completion assessments may only "
+                "reference pre-existing Findings."
+            )
+
+    # ------------------------------------------------------
     # Validate Question transition relationships against
     # the final candidate Findings.
     # ------------------------------------------------------

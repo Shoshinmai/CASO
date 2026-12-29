@@ -3358,3 +3358,23 @@ The append-only `apply_investigation_update()` boundary remains unchanged and is
 
 **Next: Step 3 — Complete the application contract types.** Define the typed successful result, focused exception hierarchy, immutable lifecycle/transition ledger records (including creation records), and idempotency record plus immutable accepted-result snapshot types. Preserve the accepted decisions in Sections 19.22 and 19.26–19.30. Do not begin application dependency injection or orchestration ahead of the agreed sequence.
 
+### 19.34 Step 3 contract-module organization decision
+
+The Step 3 implementation will define the application-boundary contracts in one focused module:
+
+`agents/terminal/agentic_loop/investigator/investigation_contracts.py`
+
+This module will own the following contract groups:
+
+1. **Successful application result:** `InvestigationUpdateResult`, containing the resulting Investigation, immutable lifecycle-ledger entries, the accepted idempotency record, and the replay indicator.
+2. **Focused application exceptions:** a common `InvestigationUpdateError` base with distinct validation, revision-conflict, and proposal-ID/fingerprint-conflict exceptions. The hierarchy will remain deliberately small rather than creating one exception per validation rule.
+3. **Unified immutable lifecycle ledger:** one record type for Investigation, Question, and Finding creation/status transitions. Creation is represented by a null `from_status` and the entity's initial `to_status`; it is not represented as a synthetic transition.
+4. **Idempotency record and accepted-result snapshot:** the record stores the proposal ID, canonical semantic fingerprint, and an immutable serialized snapshot of the original accepted Investigation and ledger entries. The snapshot does not contain the idempotency record itself. Replay reconstructs the original accepted result rather than returning a later mutable aggregate state.
+
+The existing public `apply_investigation_update()` function remains in `investigation_updates.py`; it will import and return these contracts when Step 5 replaces its current append-only behavior. No new application service/class is introduced.
+
+The existing three transition-specific record types will be superseded by the unified lifecycle record when the application boundary is implemented. Transition validation and application helpers remain in `investigation_transitions.py`; the contract module will not absorb transition algorithms.
+
+This is a module-organization and type-contract decision only. It does not change the accepted semantics in Sections 19.22 and 19.26–19.30. Persistence, cross-process concurrency, and runtime integration remain deferred. Tests remain deferred until Step 6.
+
+**Status:** Step 3 contract organization and snapshot representation agreed. Next work: define the concrete models and invariants in `investigation_contracts.py`, then review the contracts before proceeding to Step 4.

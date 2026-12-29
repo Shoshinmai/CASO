@@ -59,6 +59,9 @@ def _normalize_text_tuple(
     if not isinstance(values, (list, tuple)):
         raise ValueError(f"{field_name} must be a sequence.")
 
+    if any(not isinstance(value, str) for value in values):
+        raise ValueError(f"{field_name} must contain only strings.")
+
     normalized = tuple(value.strip() for value in values)
 
     if any(not value for value in normalized):
@@ -157,6 +160,7 @@ class QuestionLifecycleDetails(ImmutableContractModel):
             values,
             field_name="reopening_evidence_ids",
         )
+
     @field_validator(
         "remaining_gap",
         "blocker_description",

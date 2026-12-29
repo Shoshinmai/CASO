@@ -573,6 +573,61 @@ def validate_candidate_investigation(
         finding.finding_id: finding
         for finding in candidate.findings
     }
+    
+    # ------------------------------------------------------
+    # Validate revision and Investigation lifecycle state.
+    # ------------------------------------------------------
+
+    if candidate.revision != original.revision:
+        raise ValueError(
+            "Candidate revision must remain unchanged until "
+            "the application boundary accepts the proposal."
+        )
+
+    expected_investigation_status = (
+        proposal.investigation_transition.target_status
+        if proposal.investigation_transition is not None
+        else original.status
+    )
+
+    if candidate.status != expected_investigation_status:
+        raise ValueError(
+            "Candidate Investigation status does not match "
+            "the proposed lifecycle transition."
+        )
+
+    # ------------------------------------------------------
+    # Validate that every proposed entity transition was
+    # actually reflected in the candidate state.
+    # ------------------------------------------------------
+
+    for transition in proposal.question_transitions:
+        question = candidate_questions.get(transition.question_id)
+
+        if question is None:
+            raise ValueError(
+                "Candidate state is missing a transitioned Question."
+            )
+
+        if question.status != transition.target_status:
+            raise ValueError(
+                "Candidate Question status does not match "
+                "its proposed transition."
+            )
+
+    for transition in proposal.finding_transitions:
+        finding = candidate_findings.get(transition.finding_id)
+
+        if finding is None:
+            raise ValueError(
+                "Candidate state is missing a transitioned Finding."
+            )
+
+        if finding.status != transition.target_status:
+            raise ValueError(
+                "Candidate Finding status does not match "
+                "its proposed transition."
+            )
 
     # ------------------------------------------------------
     # Validate that transitions target pre-existing entities.

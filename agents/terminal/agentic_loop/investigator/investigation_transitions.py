@@ -886,14 +886,31 @@ def validate_candidate_investigation(
             raise ValueError("A replacement Finding must exist before the proposal.")
 
     if proposal.investigation_transition is not None:
-        assessment = proposal.investigation_transition.completion_assessment
+        transition = proposal.investigation_transition
 
-        if assessment is not None and not set(
-            assessment.supporting_finding_ids
-        ).issubset(original_finding_ids):
+        # Investigation transitions may only reference Questions
+        # that existed before this proposal.
+        referenced_question_ids = set(transition.affected_question_ids)
+
+        assessment = transition.completion_assessment
+
+        if assessment is not None:
+            referenced_question_ids.update(
+                item.question_id for item in assessment.non_blocking_questions
+            )
+
+            if not set(assessment.supporting_finding_ids).issubset(
+                original_finding_ids
+            ):
+                raise ValueError(
+                    "Investigation completion assessments may only "
+                    "reference pre-existing Findings."
+                )
+
+        if not referenced_question_ids.issubset(original_question_ids):
             raise ValueError(
-                "Investigation completion assessments may only "
-                "reference pre-existing Findings."
+                "Investigation transitions and completion assessments "
+                "may only reference pre-existing Questions."
             )
 
     # ------------------------------------------------------

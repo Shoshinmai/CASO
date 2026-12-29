@@ -17,6 +17,7 @@ from agents.terminal.agentic_loop.investigator.investigation_models import (
 from agents.terminal.agentic_loop.investigator.investigation_proposals import (
     FindingTransitionProposal,
     InvestigationTransitionProposal,
+    InvestigationUpdateProposal,
     QuestionTransitionProposal,
 )
 
@@ -529,6 +530,185 @@ def validate_investigation_transition(
             investigation=investigation,
             assessment=assessment,
         )
+        
+def validate_candidate_investigation(
+    *,
+    original: Investigation,
+    candidate: Investigation,
+    proposal: InvestigationUpdateProposal,
+) -> None:
+    """Validate cross-entity invariants against the complete candidate state."""
+
+    if candidate.investigation_id != original.investigation_id:
+        raise ValueError(
+            "Candidate Investigation identity must not change."
+        )
+
+    if candidate.thread_id != original.thread_id:
+        raise ValueError(
+            "Candidate Investigation thread ownership must not change."
+        )
+
+    if candidate.objective != original.objective:
+        raise ValueError(
+            "Candidate Investigation objective must not change."
+        )
+
+    original_question_ids = {
+        question.question_id
+        for question in original.questions
+    }
+
+    original_finding_ids = {
+        finding.finding_id
+        for finding in original.findings
+    }
+
+    candidate_questions = {
+        question.question_id: question
+        for question in candidate.questions
+    }
+
+    candidate_findings = {
+        finding.finding_id: finding
+        for finding in candidate.findings
+    }
+
+    # ------------------------------------------------------
+    # Validate that transitions target pre-existing entities.
+    # ------------------------------------------------------
+
+    for transition in proposal.question_transitions:
+        if transition.question_id not in original_question_ids:
+            raise ValueError(
+                "Question transitions may only target Questions "
+                "that existed before the proposal."
+            )
+
+    for transition in proposal.finding_transitions:
+        if transition.finding_id not in original_finding_ids:
+            raise ValueError(
+                "Finding transitions may only target Findings "
+                "that existed before the proposal."
+            )
+
+    # ------------------------------------------------------
+    # Validate Question transition relationships against
+    # the final candidate Findings.
+    # ------------------------------------------------------
+
+    for transition in proposal.question_transitions:
+        question = candidate_questions.get(transition.question_id)
+
+        if question is None:
+            raise ValueError(
+                "Candidate state is missing a transitioned Question."
+            )
+
+        if question.status != transition.target_status:
+            raise ValueError(
+                "Candidate Question status does not match "
+                "its proposed transition."
+            )
+
+        if transition.target_status == QuestionStatus.PARTIALLY_RESOLVED:
+            for finding_id in transition.linked_finding_ids:
+                finding = candidate_findings.get(finding_id)
+
+                if finding is None:
+                    raise ValueError(
+                        "PARTIALLY_RESOLVED references an unknown "
+                        "candidate Finding."
+                    )
+
+                if question.question_id not in finding.question_ids:
+                    raise ValueError(
+                        "PARTIALLY_RESOLVED Findings must link "
+                        "to the transitioned Question."
+                    )
+
+        elif transition.target_status == QuestionStatus.RESOLVED:
+            assessment = transition.resolution_assessment
+
+            if assessment is None:
+                raise ValueError(
+                    "RESOLVED requires a resolution_assessment."
+                )
+
+            _validate_resolution_assessment(
+                investigation=candidate,
+                question=question,
+                assessment=assessment,
+            )
+
+    # ------------------------------------------------------
+    # Validate supersession against final replacement status.
+    # ------------------------------------------------------
+
+    for transition in proposal.finding_transitions:
+        if transition.target_status != FindingStatus.SUPERSEDED:
+            continue
+
+        finding = candidate_findings.get(transition.finding_id)
+        replacement_id = transition.replacement_finding_id
+
+        if finding is None or replacement_id is None:
+            raise ValueError(
+                "Candidate supersession references an invalid Finding."
+            )
+
+        replacement = candidate_findings.get(replacement_id)
+
+        if replacement is None:
+            raise ValueError(
+                "Candidate replacement Finding does not exist."
+            )
+
+        if replacement.status not in {
+            FindingStatus.TENTATIVE,
+            FindingStatus.SUPPORTED,
+        }:
+            raise ValueError(
+                "Final replacement Finding must be TENTATIVE "
+                "or SUPPORTED."
+            )
+
+        if not set(finding.question_ids).intersection(
+            replacement.question_ids
+        ):
+            raise ValueError(
+                "Replacement Finding must share at least one "
+                "Question with the superseded Finding."
+            )
+
+    # ------------------------------------------------------
+    # Validate final Investigation completion assessment.
+    # ------------------------------------------------------
+
+    if proposal.investigation_transition is not None:
+        transition = proposal.investigation_transition
+
+        if transition.target_status == InvestigationStatus.COMPLETED:
+            assessment = transition.completion_assessment
+
+            if assessment is None:
+                raise ValueError(
+                    "COMPLETED requires a completion_assessment."
+                )
+
+            _validate_completion_assessment(
+                investigation=candidate,
+                assessment=assessment,
+            )
+
+    # ------------------------------------------------------
+    # Reconstruct the aggregate to run authoritative model
+    # invariants against the complete candidate state.
+    # ------------------------------------------------------
+
+    Investigation.model_validate(
+        candidate.model_dump(mode="python")
+    )
 
 def apply_question_transitions(
     *,

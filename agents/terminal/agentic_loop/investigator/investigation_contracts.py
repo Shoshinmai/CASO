@@ -157,14 +157,6 @@ class QuestionLifecycleDetails(ImmutableContractModel):
             values,
             field_name="reopening_evidence_ids",
         )
-
-    @model_validator(mode="after")
-    def validate_field_applicability(self) -> QuestionLifecycleDetails:
-        if self.resolution_assessment_json is not None and self.kind != "QUESTION":
-            raise ValueError("Invalid Question transition details.")
-
-        return self
-
     @field_validator(
         "remaining_gap",
         "blocker_description",

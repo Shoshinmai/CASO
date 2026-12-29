@@ -184,6 +184,7 @@ class FindingTransitionRecord:
     invalidating_evidence_ids: tuple[str, ...] = ()
     replacement_finding_id: str | None = None
 
+
 @dataclass(frozen=True)
 class InvestigationTransitionRecord:
     """Immutable history record for an Investigation lifecycle transition."""
@@ -202,6 +203,7 @@ class InvestigationTransitionRecord:
     affected_question_ids: tuple[str, ...] = ()
     blocker_resolution: str | None = None
     completion_assessment: InvestigationCompletionAssessment | None = None
+
 
 def validate_question_transition(
     *,
@@ -406,15 +408,13 @@ def _validate_resolution_assessment(
             "by its supporting Findings."
         )
 
+
 def _validate_completion_assessment(
     *,
     investigation: Investigation,
     assessment: InvestigationCompletionAssessment,
 ) -> None:
-    findings_by_id = {
-        finding.finding_id: finding
-        for finding in investigation.findings
-    }
+    findings_by_id = {finding.finding_id: finding for finding in investigation.findings}
 
     supporting_findings = []
 
@@ -422,14 +422,10 @@ def _validate_completion_assessment(
         finding = findings_by_id.get(finding_id)
 
         if finding is None:
-            raise ValueError(
-                "Completion assessment references an unknown Finding."
-            )
+            raise ValueError("Completion assessment references an unknown Finding.")
 
         if finding.status != FindingStatus.SUPPORTED:
-            raise ValueError(
-                "Completion assessment Findings must be SUPPORTED."
-            )
+            raise ValueError("Completion assessment Findings must be SUPPORTED.")
 
         supporting_findings.append(finding)
 
@@ -439,9 +435,7 @@ def _validate_completion_assessment(
         for evidence_id in finding.evidence_ids
     }
 
-    if not set(assessment.supporting_evidence_ids).issubset(
-        available_evidence_ids
-    ):
+    if not set(assessment.supporting_evidence_ids).issubset(available_evidence_ids):
         raise ValueError(
             "Completion assessment Evidence must be referenced "
             "by its supporting Findings."
@@ -454,8 +448,7 @@ def _validate_completion_assessment(
     }
 
     assessed_questions = {
-        item.question_id: item
-        for item in assessment.non_blocking_questions
+        item.question_id: item for item in assessment.non_blocking_questions
     }
 
     if set(assessed_questions) != set(unresolved_questions):
@@ -472,7 +465,8 @@ def _validate_completion_assessment(
                 "Non-blocking Question assessment status must match "
                 "the candidate Investigation Question status."
             )
-            
+
+
 def validate_investigation_transition(
     *,
     investigation: Investigation,
@@ -487,50 +481,38 @@ def validate_investigation_transition(
             f"{current_status.value} -> {target_status.value}."
         )
 
-    if (
-        current_status != InvestigationStatus.BLOCKED
-        and proposal.blocker_resolution is not None
+    if proposal.blocker_resolution is not None and not (
+        current_status == InvestigationStatus.BLOCKED
+        and target_status == InvestigationStatus.ACTIVE
     ):
-        raise ValueError(
-            "blocker_resolution is only valid when leaving BLOCKED."
-        )
+        raise ValueError("blocker_resolution is only valid for BLOCKED -> ACTIVE.")
 
     if target_status == InvestigationStatus.ACTIVE:
         if current_status == InvestigationStatus.BLOCKED:
             if not proposal.blocker_resolution:
-                raise ValueError(
-                    "BLOCKED -> ACTIVE requires blocker_resolution."
-                )
+                raise ValueError("BLOCKED -> ACTIVE requires blocker_resolution.")
 
     elif target_status == InvestigationStatus.BLOCKED:
         if not proposal.blocker_description:
-            raise ValueError(
-                "BLOCKED requires a concrete blocker_description."
-            )
+            raise ValueError("BLOCKED requires a concrete blocker_description.")
 
-        question_ids = {
-            question.question_id
-            for question in investigation.questions
-        }
+        question_ids = {question.question_id for question in investigation.questions}
 
         if not set(proposal.affected_question_ids).issubset(question_ids):
-            raise ValueError(
-                "BLOCKED references an unknown affected Question."
-            )
+            raise ValueError("BLOCKED references an unknown affected Question.")
 
     elif target_status == InvestigationStatus.COMPLETED:
         assessment = proposal.completion_assessment
 
         if assessment is None:
-            raise ValueError(
-                "COMPLETED requires a completion_assessment."
-            )
+            raise ValueError("COMPLETED requires a completion_assessment.")
 
         _validate_completion_assessment(
             investigation=investigation,
             assessment=assessment,
         )
-        
+
+
 def validate_candidate_investigation(
     *,
     original: Investigation,
@@ -540,40 +522,24 @@ def validate_candidate_investigation(
     """Validate cross-entity invariants against the complete candidate state."""
 
     if candidate.investigation_id != original.investigation_id:
-        raise ValueError(
-            "Candidate Investigation identity must not change."
-        )
+        raise ValueError("Candidate Investigation identity must not change.")
 
     if candidate.thread_id != original.thread_id:
-        raise ValueError(
-            "Candidate Investigation thread ownership must not change."
-        )
+        raise ValueError("Candidate Investigation thread ownership must not change.")
 
     if candidate.objective != original.objective:
-        raise ValueError(
-            "Candidate Investigation objective must not change."
-        )
+        raise ValueError("Candidate Investigation objective must not change.")
 
-    original_question_ids = {
-        question.question_id
-        for question in original.questions
-    }
+    original_question_ids = {question.question_id for question in original.questions}
 
-    original_finding_ids = {
-        finding.finding_id
-        for finding in original.findings
-    }
+    original_finding_ids = {finding.finding_id for finding in original.findings}
 
     candidate_questions = {
-        question.question_id: question
-        for question in candidate.questions
+        question.question_id: question for question in candidate.questions
     }
 
-    candidate_findings = {
-        finding.finding_id: finding
-        for finding in candidate.findings
-    }
-    
+    candidate_findings = {finding.finding_id: finding for finding in candidate.findings}
+
     # ------------------------------------------------------
     # Validate revision and Investigation lifecycle state.
     # ------------------------------------------------------
@@ -605,28 +571,22 @@ def validate_candidate_investigation(
         question = candidate_questions.get(transition.question_id)
 
         if question is None:
-            raise ValueError(
-                "Candidate state is missing a transitioned Question."
-            )
+            raise ValueError("Candidate state is missing a transitioned Question.")
 
         if question.status != transition.target_status:
             raise ValueError(
-                "Candidate Question status does not match "
-                "its proposed transition."
+                "Candidate Question status does not match " "its proposed transition."
             )
 
     for transition in proposal.finding_transitions:
         finding = candidate_findings.get(transition.finding_id)
 
         if finding is None:
-            raise ValueError(
-                "Candidate state is missing a transitioned Finding."
-            )
+            raise ValueError("Candidate state is missing a transitioned Finding.")
 
         if finding.status != transition.target_status:
             raise ValueError(
-                "Candidate Finding status does not match "
-                "its proposed transition."
+                "Candidate Finding status does not match " "its proposed transition."
             )
 
     # ------------------------------------------------------
@@ -656,15 +616,7 @@ def validate_candidate_investigation(
         question = candidate_questions.get(transition.question_id)
 
         if question is None:
-            raise ValueError(
-                "Candidate state is missing a transitioned Question."
-            )
-
-        if question.status != transition.target_status:
-            raise ValueError(
-                "Candidate Question status does not match "
-                "its proposed transition."
-            )
+            raise ValueError("Candidate state is missing a transitioned Question.")
 
         if transition.target_status == QuestionStatus.PARTIALLY_RESOLVED:
             for finding_id in transition.linked_finding_ids:
@@ -672,8 +624,7 @@ def validate_candidate_investigation(
 
                 if finding is None:
                     raise ValueError(
-                        "PARTIALLY_RESOLVED references an unknown "
-                        "candidate Finding."
+                        "PARTIALLY_RESOLVED references an unknown " "candidate Finding."
                     )
 
                 if question.question_id not in finding.question_ids:
@@ -686,9 +637,7 @@ def validate_candidate_investigation(
             assessment = transition.resolution_assessment
 
             if assessment is None:
-                raise ValueError(
-                    "RESOLVED requires a resolution_assessment."
-                )
+                raise ValueError("RESOLVED requires a resolution_assessment.")
 
             _validate_resolution_assessment(
                 investigation=candidate,
@@ -708,29 +657,22 @@ def validate_candidate_investigation(
         replacement_id = transition.replacement_finding_id
 
         if finding is None or replacement_id is None:
-            raise ValueError(
-                "Candidate supersession references an invalid Finding."
-            )
+            raise ValueError("Candidate supersession references an invalid Finding.")
 
         replacement = candidate_findings.get(replacement_id)
 
         if replacement is None:
-            raise ValueError(
-                "Candidate replacement Finding does not exist."
-            )
+            raise ValueError("Candidate replacement Finding does not exist.")
 
         if replacement.status not in {
             FindingStatus.TENTATIVE,
             FindingStatus.SUPPORTED,
         }:
             raise ValueError(
-                "Final replacement Finding must be TENTATIVE "
-                "or SUPPORTED."
+                "Final replacement Finding must be TENTATIVE " "or SUPPORTED."
             )
 
-        if not set(finding.question_ids).intersection(
-            replacement.question_ids
-        ):
+        if not set(finding.question_ids).intersection(replacement.question_ids):
             raise ValueError(
                 "Replacement Finding must share at least one "
                 "Question with the superseded Finding."
@@ -747,9 +689,7 @@ def validate_candidate_investigation(
             assessment = transition.completion_assessment
 
             if assessment is None:
-                raise ValueError(
-                    "COMPLETED requires a completion_assessment."
-                )
+                raise ValueError("COMPLETED requires a completion_assessment.")
 
             _validate_completion_assessment(
                 investigation=candidate,
@@ -761,9 +701,8 @@ def validate_candidate_investigation(
     # invariants against the complete candidate state.
     # ------------------------------------------------------
 
-    Investigation.model_validate(
-        candidate.model_dump(mode="python")
-    )
+    Investigation.model_validate(candidate.model_dump(mode="python"))
+
 
 def apply_question_transitions(
     *,
@@ -883,6 +822,7 @@ def apply_finding_transitions(
         )
 
     return findings, tuple(records)
+
 
 def apply_investigation_transition(
     *,

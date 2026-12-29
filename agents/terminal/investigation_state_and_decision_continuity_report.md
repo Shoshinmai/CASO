@@ -3309,3 +3309,52 @@ The implementation work will proceed in this order:
 This order changes implementation sequencing only. It does not change the accepted domain lifecycle, proposal envelope, provenance, revision, idempotency, ledger, or persistence-boundary semantics in Section 19.22, nor the design decisions in Sections 19.26–19.30. Database persistence, cross-process concurrency coordination, event delivery/workers, and runtime-graph integration remain deferred.
 
 **Status:** Step 1 source corrections have been applied and reviewed against the accepted Question transition contract. The focused test suite has not yet been rerun; verification is deferred until the agreed Step 1 correction work is complete.
+
+### 19.33 Step 2 transition foundation completion review
+
+A final source-level review was performed after Patch L was applied to the transition foundation on `domain-expansion/knowledge-and-self-improvement-design`. The review covered:
+
+- `investigation_transitions.py`
+- `investigation_proposals.py`
+- `investigation_models.py`
+- `investigation_updates.py` (to confirm the expected Step 5 boundary remains unchanged)
+
+**Step 2 is complete.** Patches H–L establish the Finding and Investigation transition foundation and validate the complete candidate aggregate against the accepted contract in Section 19.22.
+
+#### A. Transition behavior reviewed
+
+1. **Question transitions:** the accepted transition matrix is represented; transition-specific requirements cover partial resolution, resolution assessment, blockers, leaving BLOCKED, and reopening RESOLVED Questions.
+2. **Finding transitions:** the accepted matrix is represented, including supported/contested evidence requirements, contested-to-supported rationale, supersession replacement constraints, and retraction rationale.
+3. **Investigation transitions:** ACTIVE/BLOCKED lifecycle transitions and terminal COMPLETED/FAILED states are represented; BLOCKED requires a concrete description, BLOCKED-to-ACTIVE requires blocker resolution, and COMPLETED requires a typed completion assessment.
+4. Transition application helpers copy entities, apply target states, and produce immutable transition records. The Finding helper also incorporates transition Evidence references without duplicating existing references.
+
+#### B. Candidate-state invariants reviewed
+
+The candidate validator now enforces that:
+
+- Investigation identity, thread ownership, and objective remain unchanged, and revision is not incremented during candidate construction.
+- Every pre-existing Question and Finding is preserved.
+- Existing Question content and existing Finding content/Question links/related-Finding links cannot be modified through a proposal.
+- Existing entity status changes must correspond to exactly the declared transition; existing Finding Evidence references may only be extended by Evidence references in that Finding's transition.
+- New Questions and Findings exactly match the proposal additions and begin in OPEN and PROPOSED respectively; duplicate Question content is rejected.
+- New Findings can reference only pre-existing Questions and Findings.
+- Question and Finding transitions can target only pre-existing entities.
+- Question transition Finding references, Finding replacement references, Investigation affected-Question references, completion-assessment non-blocking Question references, and completion-assessment supporting-Finding references cannot point to entities created in the same proposal.
+- Partial-resolution, resolution, supersession, and completion relationships are checked against the complete candidate state, followed by reconstruction through the authoritative Investigation model invariants.
+
+**Patch L closes the last identified same-proposal Question-reference paths**: `affected_question_ids` and `completion_assessment.non_blocking_questions` are now checked against the original Question set. The existing checks also prevent same-proposal Findings from being used in Question transition assessments or Investigation completion assessments.
+
+#### C. Scope and limitations
+
+This was a source inspection; **tests were not run**, as agreed. Test migration and execution remain deferred to Step 6.
+
+The transition validators can enforce structural requirements and reference relationships, but cannot prove the semantic truth or adequacy of free-text rationales (for example, whether all material contradictions have genuinely been addressed or whether recovery was truly exhausted before FAILED). External source-event and Evidence existence/ownership checks also remain for the separately injected application-boundary validators in Step 4.
+
+The append-only `apply_investigation_update()` boundary remains unchanged and is not considered a Step 2 defect; replacing it with the accepted deterministic atomic application is Step 5 work. The existing transition-specific records are likewise not yet the unified lifecycle ledger; that is Step 3 work.
+
+#### D. Completion decision
+
+**Step 2 — Complete the transition foundation: COMPLETE.** The source review found no remaining Step 2 blocker against the accepted Section 19.22 contract. Patches H, I, J, K, and L are reflected in the current branch.
+
+**Next: Step 3 — Complete the application contract types.** Define the typed successful result, focused exception hierarchy, immutable lifecycle/transition ledger records (including creation records), and idempotency record plus immutable accepted-result snapshot types. Preserve the accepted decisions in Sections 19.22 and 19.26–19.30. Do not begin application dependency injection or orchestration ahead of the agreed sequence.
+

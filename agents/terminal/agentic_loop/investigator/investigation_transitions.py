@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -471,7 +472,13 @@ def validate_investigation_transition(
     *,
     investigation: Investigation,
     proposal: InvestigationTransitionProposal,
+    validation_investigation: Investigation | None = None,
 ) -> None:
+    assessment_investigation = (
+        validation_investigation
+        if validation_investigation is not None
+        else investigation
+    )
     current_status = investigation.status
     target_status = proposal.target_status
 
@@ -508,9 +515,217 @@ def validate_investigation_transition(
             raise ValueError("COMPLETED requires a completion_assessment.")
 
         _validate_completion_assessment(
-            investigation=investigation,
+            investigation=assessment_investigation,
             assessment=assessment,
         )
+
+
+def _validate_candidate_proposal_delta(
+    *,
+    original: Investigation,
+    candidate: Investigation,
+    proposal: InvestigationUpdateProposal,
+) -> None:
+    """Ensure the candidate contains only changes authorized by the proposal."""
+
+    original_questions = {
+        question.question_id: question for question in original.questions
+    }
+    candidate_questions = {
+        question.question_id: question for question in candidate.questions
+    }
+
+    original_findings = {finding.finding_id: finding for finding in original.findings}
+    candidate_findings = {finding.finding_id: finding for finding in candidate.findings}
+
+    original_question_ids = set(original_questions)
+    original_finding_ids = set(original_findings)
+
+    # ------------------------------------------------------
+    # Existing entities must never disappear.
+    # ------------------------------------------------------
+
+    if not original_question_ids.issubset(candidate_questions):
+        raise ValueError("Candidate state must preserve every pre-existing Question.")
+
+    if not original_finding_ids.issubset(candidate_findings):
+        raise ValueError("Candidate state must preserve every pre-existing Finding.")
+
+    # ------------------------------------------------------
+    # Validate Question changes.
+    # ------------------------------------------------------
+
+    question_transitions = {
+        item.question_id: item for item in proposal.question_transitions
+    }
+
+    for question_id, original_question in original_questions.items():
+        candidate_question = candidate_questions[question_id]
+        transition = question_transitions.get(question_id)
+
+        expected_status = (
+            transition.target_status
+            if transition is not None
+            else original_question.status
+        )
+
+        if candidate_question.content != original_question.content:
+            raise ValueError("A proposal must not modify existing Question content.")
+
+        if candidate_question.status != expected_status:
+            raise ValueError(
+                "Existing Question status must change only through "
+                "its proposed transition."
+            )
+
+    new_questions = [
+        question
+        for question_id, question in candidate_questions.items()
+        if question_id not in original_question_ids
+    ]
+
+    expected_question_contents = Counter(proposal.add_questions)
+    actual_question_contents = Counter(question.content for question in new_questions)
+
+    if actual_question_contents != expected_question_contents:
+        raise ValueError(
+            "Candidate Questions must exactly match the proposed additions."
+        )
+
+    if any(question.status != QuestionStatus.OPEN for question in new_questions):
+        raise ValueError("New Questions must begin with OPEN status.")
+
+    all_question_contents = [
+        question.content.casefold() for question in candidate.questions
+    ]
+
+    if len(all_question_contents) != len(set(all_question_contents)):
+        raise ValueError(
+            "Candidate Investigation must not contain duplicate Questions."
+        )
+
+    # ------------------------------------------------------
+    # Validate Finding changes.
+    # ------------------------------------------------------
+
+    finding_transitions = {
+        item.finding_id: item for item in proposal.finding_transitions
+    }
+
+    for finding_id, original_finding in original_findings.items():
+        candidate_finding = candidate_findings[finding_id]
+        transition = finding_transitions.get(finding_id)
+
+        expected_status = (
+            transition.target_status
+            if transition is not None
+            else original_finding.status
+        )
+
+        if candidate_finding.content != original_finding.content:
+            raise ValueError("A proposal must not modify existing Finding content.")
+
+        if candidate_finding.question_ids != original_finding.question_ids:
+            raise ValueError(
+                "A proposal must not modify existing Finding Question links."
+            )
+
+        if (
+            candidate_finding.related_finding_ids
+            != original_finding.related_finding_ids
+        ):
+            raise ValueError(
+                "A proposal must not modify existing Finding relationships."
+            )
+
+        if candidate_finding.status != expected_status:
+            raise ValueError(
+                "Existing Finding status must change only through "
+                "its proposed transition."
+            )
+
+        expected_evidence_ids = list(original_finding.evidence_ids)
+
+        if transition is not None:
+            transition_evidence_ids = (
+                *transition.supporting_evidence_ids,
+                *transition.contradicting_evidence_ids,
+                *transition.invalidating_evidence_ids,
+            )
+
+            expected_evidence_ids = list(
+                dict.fromkeys(
+                    [
+                        *expected_evidence_ids,
+                        *transition_evidence_ids,
+                    ]
+                )
+            )
+
+        if candidate_finding.evidence_ids != expected_evidence_ids:
+            raise ValueError(
+                "Existing Finding Evidence may only be extended by "
+                "Evidence references in its proposed transition."
+            )
+
+    # ------------------------------------------------------
+    # Validate new Finding additions.
+    # ------------------------------------------------------
+
+    new_findings = [
+        finding
+        for finding_id, finding in candidate_findings.items()
+        if finding_id not in original_finding_ids
+    ]
+
+    def finding_payload(
+        *,
+        content: str,
+        question_ids: list[str],
+        evidence_ids: list[str],
+        related_finding_ids: list[str],
+    ) -> tuple:
+        return (
+            content,
+            tuple(question_ids),
+            tuple(evidence_ids),
+            tuple(related_finding_ids),
+        )
+
+    expected_finding_payloads = Counter(
+        finding_payload(
+            content=item.content,
+            question_ids=item.question_ids,
+            evidence_ids=item.evidence_ids,
+            related_finding_ids=item.related_finding_ids,
+        )
+        for item in proposal.add_findings
+    )
+
+    actual_finding_payloads = Counter(
+        finding_payload(
+            content=item.content,
+            question_ids=item.question_ids,
+            evidence_ids=item.evidence_ids,
+            related_finding_ids=item.related_finding_ids,
+        )
+        for item in new_findings
+    )
+
+    if actual_finding_payloads != expected_finding_payloads:
+        raise ValueError(
+            "Candidate Findings must exactly match the proposed additions."
+        )
+
+    for finding in new_findings:
+        if finding.status != FindingStatus.PROPOSED:
+            raise ValueError("New Findings must begin with PROPOSED status.")
+
+        if not set(finding.question_ids).issubset(original_question_ids):
+            raise ValueError("New Findings may only reference pre-existing Questions.")
+
+        if not set(finding.related_finding_ids).issubset(original_finding_ids):
+            raise ValueError("New Findings may only reference pre-existing Findings.")
 
 
 def validate_candidate_investigation(
@@ -540,6 +755,11 @@ def validate_candidate_investigation(
 
     candidate_findings = {finding.finding_id: finding for finding in candidate.findings}
 
+    _validate_candidate_proposal_delta(
+        original=original,
+        candidate=candidate,
+        proposal=proposal,
+    )
     # ------------------------------------------------------
     # Validate revision and Investigation lifecycle state.
     # ------------------------------------------------------
@@ -607,6 +827,38 @@ def validate_candidate_investigation(
                 "that existed before the proposal."
             )
 
+    original_questions_by_id = {
+        question.question_id: question for question in original.questions
+    }
+
+    original_findings_by_id = {
+        finding.finding_id: finding for finding in original.findings
+    }
+
+    # Validate transition legality using original entity statuses,
+    # but validate cross-entity references against the final candidate.
+
+    for transition in proposal.question_transitions:
+        validate_question_transition(
+            investigation=candidate,
+            question=original_questions_by_id[transition.question_id],
+            proposal=transition,
+        )
+
+    for transition in proposal.finding_transitions:
+        validate_finding_transition(
+            investigation=candidate,
+            finding=original_findings_by_id[transition.finding_id],
+            proposal=transition,
+        )
+
+    if proposal.investigation_transition is not None:
+        validate_investigation_transition(
+            investigation=original,
+            proposal=proposal.investigation_transition,
+            validation_investigation=candidate,
+        )
+
     # ------------------------------------------------------
     # Transition and assessment references may only target
     # Findings that existed before this proposal.
@@ -631,9 +883,7 @@ def validate_candidate_investigation(
             transition.replacement_finding_id is not None
             and transition.replacement_finding_id not in original_finding_ids
         ):
-            raise ValueError(
-                "A replacement Finding must exist before the proposal."
-            )
+            raise ValueError("A replacement Finding must exist before the proposal.")
 
     if proposal.investigation_transition is not None:
         assessment = proposal.investigation_transition.completion_assessment
@@ -748,6 +998,7 @@ def apply_question_transitions(
     investigation: Investigation,
     proposals: list[QuestionTransitionProposal],
     resulting_revision: int,
+    validation_investigation: Investigation | None = None,
 ) -> tuple[
     list[InvestigationQuestion],
     tuple[QuestionTransitionRecord, ...],
@@ -767,7 +1018,11 @@ def apply_question_transitions(
             raise ValueError("Question transition references an unknown Question.")
 
         validate_question_transition(
-            investigation=investigation,
+            investigation=(
+                validation_investigation
+                if validation_investigation is not None
+                else investigation
+            ),
             question=question,
             proposal=proposal,
         )
@@ -797,6 +1052,7 @@ def apply_finding_transitions(
     investigation: Investigation,
     proposals: list[FindingTransitionProposal],
     resulting_revision: int,
+    validation_investigation: Investigation | None = None,
 ) -> tuple[
     list[InvestigationFinding],
     tuple[FindingTransitionRecord, ...],
@@ -821,7 +1077,11 @@ def apply_finding_transitions(
             raise ValueError("Finding transition references an unknown Finding.")
 
         validate_finding_transition(
-            investigation=investigation,
+            investigation=(
+                validation_investigation
+                if validation_investigation is not None
+                else investigation
+            ),
             finding=finding,
             proposal=proposal,
         )
@@ -868,14 +1128,16 @@ def apply_investigation_transition(
     investigation: Investigation,
     proposal: InvestigationTransitionProposal,
     resulting_revision: int,
+    validation_investigation: Investigation | None = None,
 ) -> tuple[Investigation, InvestigationTransitionRecord]:
     """Apply one lifecycle transition to a copied candidate Investigation."""
 
     candidate = investigation.model_copy(deep=True)
 
     validate_investigation_transition(
-        investigation=candidate,
+        investigation=investigation,
         proposal=proposal,
+        validation_investigation=validation_investigation,
     )
 
     previous_status = candidate.status

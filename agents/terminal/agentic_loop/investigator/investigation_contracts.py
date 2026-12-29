@@ -158,6 +158,13 @@ class QuestionLifecycleDetails(ImmutableContractModel):
             field_name="reopening_evidence_ids",
         )
 
+    @model_validator(mode="after")
+    def validate_field_applicability(self) -> QuestionLifecycleDetails:
+        if self.resolution_assessment_json is not None and self.kind != "QUESTION":
+            raise ValueError("Invalid Question transition details.")
+
+        return self
+
     @field_validator(
         "remaining_gap",
         "blocker_description",
@@ -344,7 +351,7 @@ class InvestigationLifecycleRecord(ImmutableContractModel):
     to_status: str
 
     rationale: str | None = None
-    source_event_ids: tuple[str, ...]
+    source_event_ids: tuple[str, ...] = Field(min_length=1)
 
     occurred_at: datetime
     resulting_revision: int = Field(ge=1)
@@ -389,6 +396,14 @@ class InvestigationLifecycleRecord(ImmutableContractModel):
                 f"{self.to_status!r} is not a valid status for "
                 f"{self.entity_type.value}."
             )
+        if (
+            self.entity_type == InvestigationEntityType.INVESTIGATION
+            and self.entity_id != self.investigation_id
+        ):
+            raise ValueError(
+                "An Investigation lifecycle record must use "
+                "the Investigation ID as its entity ID."
+            )
 
         # Creation record.
         if self.from_status is None:
@@ -405,15 +420,6 @@ class InvestigationLifecycleRecord(ImmutableContractModel):
             if self.rationale is not None:
                 raise ValueError(
                     "Creation records must not contain transition rationale."
-                )
-
-            if (
-                self.entity_type == InvestigationEntityType.INVESTIGATION
-                and self.entity_id != self.investigation_id
-            ):
-                raise ValueError(
-                    "An Investigation creation record must use "
-                    "the Investigation ID as its entity ID."
                 )
 
             return self
@@ -460,26 +466,45 @@ class InvestigationLifecycleRecord(ImmutableContractModel):
                         "PARTIALLY_RESOLVED requires linked Findings "
                         "and a remaining gap."
                     )
+            elif details.linked_finding_ids or details.remaining_gap is not None:
+                raise ValueError(
+                    "Linked Findings and remaining_gap are only valid "
+                    "for PARTIALLY_RESOLVED."
+                )
 
             if self.to_status == QuestionStatus.RESOLVED.value:
                 if details.resolution_assessment_json is None:
                     raise ValueError("RESOLVED requires a resolution assessment.")
+            elif details.resolution_assessment_json is not None:
+                raise ValueError("resolution_assessment is only valid for RESOLVED.")
 
             if self.to_status == QuestionStatus.BLOCKED.value:
                 if details.blocker_description is None:
                     raise ValueError("BLOCKED requires a blocker description.")
-
-            if (
-                self.from_status == QuestionStatus.BLOCKED.value
-                and details.blocker_resolution is None
+            elif (
+                details.blocker_description is not None
+                or details.resume_condition is not None
             ):
-                raise ValueError("Leaving BLOCKED requires a blocker resolution.")
+                raise ValueError(
+                    "Blocker description and resume condition are only valid "
+                    "for BLOCKED."
+                )
 
-            if (
-                self.from_status == QuestionStatus.RESOLVED.value
-                and details.reopening_reason is None
-            ):
-                raise ValueError("Leaving RESOLVED requires a reopening reason.")
+            if self.from_status == QuestionStatus.BLOCKED.value:
+                if details.blocker_resolution is None:
+                    raise ValueError("Leaving BLOCKED requires a blocker resolution.")
+            elif details.blocker_resolution is not None:
+                raise ValueError(
+                    "blocker_resolution is only valid when leaving BLOCKED."
+                )
+
+            if self.from_status == QuestionStatus.RESOLVED.value:
+                if details.reopening_reason is None:
+                    raise ValueError("Leaving RESOLVED requires a reopening reason.")
+            elif details.reopening_reason is not None or details.reopening_evidence_ids:
+                raise ValueError(
+                    "Reopening details are only valid when leaving RESOLVED."
+                )
 
             if details.reopening_evidence_ids and details.reopening_reason is None:
                 raise ValueError("Reopening Evidence requires a reopening reason.")
@@ -489,32 +514,75 @@ class InvestigationLifecycleRecord(ImmutableContractModel):
                 if not details.supporting_evidence_ids:
                     raise ValueError("SUPPORTED requires supporting Evidence IDs.")
 
-            if self.to_status == FindingStatus.CONTESTED.value:
+                if (
+                    details.contradicting_evidence_ids
+                    or details.invalidating_evidence_ids
+                ):
+                    raise ValueError(
+                        "CONTESTED and RETRACTED Evidence fields are invalid for SUPPORTED."
+                    )
+
+            elif self.to_status == FindingStatus.CONTESTED.value:
                 if not details.contradicting_evidence_ids:
                     raise ValueError("CONTESTED requires contradicting Evidence IDs.")
+
+                if details.supporting_evidence_ids or details.invalidating_evidence_ids:
+                    raise ValueError(
+                        "SUPPORTING and invalidating Evidence fields are invalid for CONTESTED."
+                    )
+
+            elif self.to_status == FindingStatus.RETRACTED.value:
+                if (
+                    details.supporting_evidence_ids
+                    or details.contradicting_evidence_ids
+                ):
+                    raise ValueError(
+                        "RETRACTED cannot contain supporting or contradicting Evidence."
+                    )
+
+            elif (
+                details.supporting_evidence_ids
+                or details.contradicting_evidence_ids
+                or details.invalidating_evidence_ids
+            ):
+                raise ValueError(
+                    "Evidence references are not valid for this Finding transition."
+                )
 
             if self.to_status == FindingStatus.SUPERSEDED.value:
                 if details.replacement_finding_id is None:
                     raise ValueError("SUPERSEDED requires a replacement Finding ID.")
-
-            if self.to_status == FindingStatus.RETRACTED.value and not self.rationale:
-                raise ValueError("RETRACTED requires a withdrawal rationale.")
+            elif details.replacement_finding_id is not None:
+                raise ValueError("replacement_finding_id is only valid for SUPERSEDED.")
 
         elif isinstance(details, InvestigationLifecycleDetails):
             if self.to_status == InvestigationStatus.BLOCKED.value:
                 if details.blocker_description is None:
                     raise ValueError("BLOCKED requires a blocker description.")
+            elif (
+                details.blocker_description is not None or details.affected_question_ids
+            ):
+                raise ValueError(
+                    "Blocker description and affected Questions are only valid "
+                    "for BLOCKED."
+                )
 
             if (
                 self.from_status == InvestigationStatus.BLOCKED.value
                 and self.to_status == InvestigationStatus.ACTIVE.value
-                and details.blocker_resolution is None
             ):
-                raise ValueError("BLOCKED -> ACTIVE requires a blocker resolution.")
+                if details.blocker_resolution is None:
+                    raise ValueError("BLOCKED -> ACTIVE requires a blocker resolution.")
+            elif details.blocker_resolution is not None:
+                raise ValueError(
+                    "blocker_resolution is only valid for BLOCKED -> ACTIVE."
+                )
 
             if self.to_status == InvestigationStatus.COMPLETED.value:
                 if details.completion_assessment_json is None:
                     raise ValueError("COMPLETED requires a completion assessment.")
+            elif details.completion_assessment_json is not None:
+                raise ValueError("completion_assessment is only valid for COMPLETED.")
 
 
 # ============================================================
@@ -651,12 +719,17 @@ class InvestigationIdempotencyRecord(ImmutableContractModel):
         return _normalize_timestamp(value)
 
     @model_validator(mode="after")
-    def validate_snapshot_proposal_id(self) -> InvestigationIdempotencyRecord:
+    def validate_snapshot_consistency(self) -> InvestigationIdempotencyRecord:
         entries = self.result_snapshot.to_ledger_entries()
 
         if any(entry.proposal_id != self.proposal_id for entry in entries):
             raise ValueError(
                 "The accepted snapshot must belong to the idempotency proposal."
+            )
+
+        if any(entry.occurred_at != self.accepted_at for entry in entries):
+            raise ValueError(
+                "All lifecycle records must use the accepted proposal timestamp."
             )
 
         return self
@@ -678,3 +751,20 @@ class InvestigationUpdateResult:
     idempotency_record: InvestigationIdempotencyRecord
 
     was_replayed: bool = False
+
+    def __post_init__(self) -> None:
+        snapshot = self.idempotency_record.result_snapshot
+
+        if self.investigation != snapshot.to_investigation():
+            raise ValueError("Result Investigation must match the accepted snapshot.")
+
+        if self.ledger_entries != snapshot.to_ledger_entries():
+            raise ValueError("Result ledger entries must match the accepted snapshot.")
+
+        if any(
+            entry.proposal_id != self.idempotency_record.proposal_id
+            for entry in self.ledger_entries
+        ):
+            raise ValueError(
+                "Result ledger entries must belong to the idempotency proposal."
+            )

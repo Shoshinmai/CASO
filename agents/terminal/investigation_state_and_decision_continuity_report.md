@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Initial Investigation/Question/Finding domain-model slice applied; transition/proposal schema hardening is present and 96 focused tests have been reported passing. Patch 6 design decisions are now underway; deterministic atomic application remains unimplemented. See Sections 19.25–19.26.
+**Status:** Investigation/Question/Finding domain-model slice, transition/proposal foundation, application contracts, dependency injection, and deterministic in-memory atomic application are implemented and source-reviewed. Test migration and execution are the next step. See Sections 19.25–19.26 and 19.39–19.40.
 
 ---
 
@@ -3486,3 +3486,55 @@ The updated `investigation_updates.py` was fetched from the agreed branch and re
 No tests were run. No atomic application orchestration, persistence, concurrency mechanism, or runtime-graph integration was implemented as part of this step.
 
 **Status: Step 4 — Inject application dependencies: COMPLETE.** All five dependencies are represented in the public application-boundary signature. The function body intentionally remains the previous append-only implementation. Step 5 is responsible for deterministic atomic application, including idempotency lookup and replay ordering.
+
+
+### 19.39 Step 5 deterministic atomic application — source review and completion
+
+The current branch implementation of `agents/terminal/agentic_loop/investigator/investigation_updates.py` was fetched and reviewed after the final candidate-construction correction was applied.
+
+#### A. Application flow confirmed
+
+The implementation now follows the accepted application-boundary sequence:
+
+1. Validate the supplied aggregate, proposal, and caller-owned mutable idempotency mapping.
+2. Reconstruct the current Investigation as an independent aggregate.
+3. Compute a canonical semantic fingerprint that excludes the proposal ID.
+4. Look up the proposal ID in the idempotency registry **before** checking the expected revision. Exact semantic replay reconstructs and returns the original accepted snapshot; reuse of the same proposal ID with different semantic content raises a proposal conflict.
+5. Check the expected revision and reject updates to terminal COMPLETED/FAILED Investigations.
+6. Validate source-event references through the injected asynchronous validator and validate every referenced Evidence item through the existing thread-scoped EvidenceStore.
+7. Construct proposed Questions and Findings using the injected ID generator, and build a staged candidate for cross-entity validation.
+8. Apply Question and Finding transitions against the original aggregate while using the staged candidate for cross-entity checks. Apply the Investigation transition when present.
+9. Construct and validate the complete final candidate **regardless of whether an Investigation lifecycle transition was proposed**. This confirms the corrected control flow handles proposals that only add Questions/Findings or transition Questions/Findings; final candidate construction is not conditional on an Investigation transition.
+10. Increment the revision only after candidate validation succeeds.
+11. Capture one timezone-aware UTC timestamp, construct the unified lifecycle records and immutable accepted-result snapshot, and construct the successful result.
+12. Publish the idempotency record to the caller-owned mapping only after all preceding construction and contract validation succeeds.
+
+#### B. Atomicity and scope
+
+The supplied Investigation is not mutated by the application function. The accepted aggregate and ledger are constructed before the idempotency registry is updated. Within the agreed **single-process, in-memory** scope, the final registry assignment is the publication/commit point.
+
+The implementation uses the existing EvidenceStore and injected source-event validator; it does not add a new persistence layer, event store, transaction manager, dependency container, or concurrency mechanism. Cross-process durability, concurrent writers, and crash-safe persistence remain deferred.
+
+#### C. Review outcome
+
+The previously identified candidate-construction indentation defect is corrected in the current branch. The complete candidate is now always constructed after the optional Investigation transition block. The review also confirmed idempotency lookup ordering, terminal-state rejection, revision sequencing, thread-scoped Evidence lookup, single timestamp capture, lifecycle-record construction, immutable result snapshot construction, and final idempotency publication ordering against the accepted Step 4/5 contract.
+
+This is a source-level review. **Tests have not yet been run.** No test success is claimed by this section.
+
+**Status: Step 5 — Implement deterministic atomic application: COMPLETE (source review).**
+
+### 19.40 Step 6 — test migration and verification
+
+With Steps 1–5 complete, the next step is to migrate and run the focused tests for the accepted application boundary and its transition/contracts foundation.
+
+Step 6 must verify at least:
+
+- Successful application for each supported proposal shape, including proposals without an Investigation lifecycle transition.
+- Question, Finding, and Investigation transition behavior and cross-entity validation.
+- Source-event and thread-scoped Evidence reference validation.
+- Revision conflicts and terminal Investigation rejection.
+- Exact idempotent replay, replay before revision comparison, and proposal-ID reuse with different semantic content.
+- Failure atomicity: rejected proposals must not publish an idempotency record or mutate the supplied Investigation.
+- Injected ID and clock behavior, lifecycle-ledger contents, and immutable accepted-result snapshot reconstruction.
+
+Test migration and execution are now in scope. Do not broaden this into persistence, concurrent-writer, runtime-graph, or other deferred integration work. Those remain outside the current in-memory application milestone.

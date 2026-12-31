@@ -3546,3 +3546,63 @@ The test was corrected locally by supplying the same event_id in the parent prop
 The verification remains limited to the focused investigator tests and the agreed single-process, in-memory application boundary. It does not establish persistence, cross-process durability, concurrent-writer safety, crash recovery, or runtime-graph integration. Those remain deferred and must not be pulled into this milestone.
 
 **Status: Step 6 — Test migration and verification: COMPLETE.** Steps 1–6 are complete for the current Investigation application milestone.
+
+## 20. Runtime Integration Design — Investigation Agent and Trigger Boundary
+
+This section records the initial design decisions for integrating Investigation State into the active LangGraph Agentic Loop. These are architectural decisions only; no runtime or source-code changes are implied.
+
+### 20.1 Decision 1 — Responsibility for interpreting runtime events
+
+**Decision: Adopt Option A — extend the existing Investigation Agent with a separate interpretation operation.**
+
+The existing Investigation Agent will retain its initialization responsibility and gain a separate operation for interpreting relevant runtime events against the current Investigation. The two operations will have distinct prompts and structured output contracts:
+
+- **Initialization operation:** interprets the invocation's primary objective and proposes the initial Investigation Questions.
+- **Event-interpretation operation:** interprets relevant runtime events in the context of the current Investigation and produces an `InvestigationUpdateProposal`.
+
+The existing `InvestigationUpdateProposal` contract is the structured proposal boundary for the latter operation. The Investigation Agent proposes domain changes; it does not directly mutate the authoritative Investigation aggregate.
+
+The responsibility split is:
+
+| Component | Responsibility |
+|---|---|
+| Main Agent | Decides what action to take and executes it. |
+| Investigation Agent | Interprets runtime events against the current Investigation and proposes domain-state changes. |
+| Deterministic application boundary | Validates and applies accepted proposals through `apply_investigation_update()`. |
+
+This keeps execution decision-making separate from interpretation of investigative progress while reusing the existing Investigation Agent. A separate Investigation Interpreter Agent is not introduced at this stage.
+
+### 20.2 Decision 2 — Runtime event trigger for investigation interpretation
+
+**Decision: Invoke the Investigation Agent after `CAPABILITY_ATTEMPT_ANALYZED` events.**
+
+The analyzed capability-attempt event is the current trigger boundary because it represents a capability result that has already been interpreted into an observation and may reference retained Evidence. It therefore provides the relevant information from which the Investigation Agent can assess whether the current Investigation should change.
+
+The following principles apply:
+
+1. A `CAPABILITY_ATTEMPT_ANALYZED` event is the trigger for an event-interpretation operation.
+2. The Investigation Agent receives the current Investigation and the relevant event context, then proposes an update where meaningful.
+3. The deterministic application boundary remains responsible for validating and applying the proposal.
+4. The system does not invoke the Investigation Agent after every Main-Agent decision or every runtime event. An event that does not represent new analyzed capability information does not independently trigger interpretation under this decision.
+5. A recorded Main-Agent decision, including its optional Question references, may remain part of the context supplied when interpreting a later analyzed capability result. A decision by itself does not trigger a separate Investigation interpretation operation.
+
+The distinction is intentional: **a decision expresses intended action; an analyzed capability result provides an observation that may change the Investigation State.**
+
+This trigger decision does not yet specify event batching, scheduling, retries, failure handling, or whether multiple analyzed events may be interpreted in one proposal. Those details should be designed only when required by the concrete runtime integration.
+
+### 20.3 Scope and implementation boundary
+
+These decisions establish who interprets runtime progress and which event currently triggers that interpretation. They do not establish that the integration is implemented.
+
+The following remain implementation work:
+
+- Creating and retaining the initial Investigation during invocation initialization.
+- Making the authoritative Investigation available to the active LangGraph loop and its decision context.
+- Invoking the Investigation Agent after the agreed trigger event.
+- Supplying the source-event validator, EvidenceStore, ID generator, clock, and caller-owned idempotency registry to the deterministic application boundary.
+- Publishing the accepted Investigation aggregate and lifecycle ledger back into the appropriate runtime state.
+
+The Main-Agent event stream and Investigation lifecycle ledger remain separate: runtime events record what occurred in the Agentic Loop, while the lifecycle ledger records accepted, interpreted changes to the Investigation domain state.
+
+**Status: Decisions 1 and 2 — AGREED.** Runtime integration has not yet been implemented or tested. The existing Investigation application milestone (Steps 1–6 in Section 19) remains complete within its previously documented scope; these integration decisions define subsequent work and do not expand that completed milestone retroactively.
+

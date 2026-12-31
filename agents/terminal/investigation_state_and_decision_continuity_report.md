@@ -4,7 +4,7 @@
 **Project:** CASO — Terminal Agent  
 **Branch reviewed:** `domain-expansion/knowledge-and-self-improvement-design`  
 **Report type:** Architectural diagnosis and design proposal  
-**Status:** Investigation/Question/Finding domain-model slice, transition/proposal foundation, application contracts, dependency injection, and deterministic in-memory atomic application are implemented and source-reviewed. Test migration and execution are the next step. See Sections 19.25–19.26 and 19.39–19.40.
+**Status:** Investigation/Question/Finding domain-model slice, transition/proposal foundation, application contracts, dependency injection, deterministic in-memory atomic application, and focused test migration/verification are complete. See Sections 19.25–19.26 and 19.39–19.41.
 
 ---
 
@@ -3525,11 +3525,11 @@ This is a source-level review. **Tests have not yet been run.** No test success 
 
 ### 19.40 Step 6 — test migration and verification
 
-With Steps 1–5 complete, the next step is to migrate and run the focused tests for the accepted application boundary and its transition/contracts foundation.
+With Steps 1–5 complete, the focused tests for the accepted application boundary and its transition/contracts foundation were migrated and executed.
 
-Step 6 must verify at least:
+The test scope covered:
 
-- Successful application for each supported proposal shape, including proposals without an Investigation lifecycle transition.
+- Successful application for supported proposal shapes, including proposals without an Investigation lifecycle transition.
 - Question, Finding, and Investigation transition behavior and cross-entity validation.
 - Source-event and thread-scoped Evidence reference validation.
 - Revision conflicts and terminal Investigation rejection.
@@ -3537,4 +3537,12 @@ Step 6 must verify at least:
 - Failure atomicity: rejected proposals must not publish an idempotency record or mutate the supplied Investigation.
 - Injected ID and clock behavior, lifecycle-ledger contents, and immutable accepted-result snapshot reconstruction.
 
-Test migration and execution are now in scope. Do not broaden this into persistence, concurrent-writer, runtime-graph, or other deferred integration work. Those remain outside the current in-memory application milestone.
+The first focused run reported **107 passed and 1 failed**. The remaining failure was in the Investigation-transition test setup: the transition's source_event_ids contained an event ID that was not included in the parent InvestigationUpdateProposal source_event_ids. The proposal contract correctly rejected that inconsistent test input. This was a test-fixture defect, not an application implementation defect.
+
+The test was corrected locally by supplying the same event_id in the parent proposal's source_event_ids. The user then reran the focused investigator test suite and confirmed that **all tests passed**. The correction is in the user's local working tree; the saved GitHub test file was not changed as part of this report update.
+
+#### Scope boundary
+
+The verification remains limited to the focused investigator tests and the agreed single-process, in-memory application boundary. It does not establish persistence, cross-process durability, concurrent-writer safety, crash recovery, or runtime-graph integration. Those remain deferred and must not be pulled into this milestone.
+
+**Status: Step 6 — Test migration and verification: COMPLETE.** Steps 1–6 are complete for the current Investigation application milestone.

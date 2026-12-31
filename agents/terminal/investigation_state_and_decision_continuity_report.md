@@ -3825,3 +3825,78 @@ The runtime-integration design decisions recorded in this section are now agreed
 These decisions define the intended integration boundary. **They do not mean that runtime integration has been implemented or tested.** The previously completed Investigation application milestone in Section 19 remains complete within its documented single-process, in-memory scope.
 
 The next activity is implementation preparation: map the agreed contracts onto the current source files, confirm state typing and graph routing details, identify the exact dependency construction points, and prepare a minimal ordered set of manual source patches and focused tests. Source and test files are not changed by this report update.
+
+
+### 20.15 Agreed implementation order
+
+**Implementation will proceed in four sequential patch groups.** Each group will be prepared as complete manual source/test patches, reviewed against the current saved repository files, and verified before the next group begins. Source and test files will not be edited directly in GitHub as part of this workflow.
+
+#### Group 1 — TerminalState and initial Investigation construction
+
+Scope:
+- Add the authoritative Investigation aggregate, lifecycle ledger, and idempotency registry to `TerminalState` using the existing Investigation model and contract types.
+- Make `task_initializer_node` asynchronous and invoke the existing Investigation Agent initialization operation.
+- Publish the constructed Investigation, an empty lifecycle ledger, and an empty idempotency registry as part of the initialized state.
+- Preserve the existing `INVESTIGATION_STARTED` event in the runtime event stream.
+- Propagate initialization failure; do not fabricate fallback Questions or enter the Main-Agent loop without a valid Investigation.
+
+Verification:
+- Test successful initialization and the initial state values.
+- Test that an invalid/failed initial proposal or construction failure prevents successful initialization.
+- Confirm that the event stream contains `INVESTIGATION_STARTED` while the lifecycle ledger remains empty.
+
+#### Group 2 — Investigation Agent event-interpretation operation
+
+Scope:
+- Add the structured `InvestigationInterpretationOutcome` contract with `UPDATE_PROPOSED` and `NO_UPDATE` outcomes and conditional proposal validation.
+- Add a separate event-interpretation operation to the existing Investigation Agent, with a dedicated prompt and focused input contract.
+- Reuse `InvestigationUpdateProposal` unchanged for actual domain updates; do not weaken its existing validation.
+- Keep initialization and event interpretation as separate operations.
+
+Verification:
+- Test valid `UPDATE_PROPOSED` outcomes and proposal payload validation.
+- Test valid `NO_UPDATE` outcomes without a proposal.
+- Test rejection of inconsistent outcome/payload combinations.
+
+#### Group 3 — Investigation node and LangGraph integration
+
+Scope:
+- Add a pending analyzed-event identity to `TerminalState`; have the Tool Analyzer set it only when it publishes a new `CAPABILITY_ATTEMPT_ANALYZED` event.
+- Implement a dedicated Investigation node after the Tool Analyzer and before the Main-Agent Decision node.
+- Resolve the triggering event and related decision by their explicit IDs; resolve referenced Evidence through the existing EvidenceStore.
+- Supply the current Investigation and focused event/decision/Evidence context to the interpretation operation.
+- Validate proposal source-event references against the invocation event stream and validate Evidence through the existing deterministic application boundary.
+- Apply accepted proposals using `apply_investigation_update()` and the state-owned idempotency registry.
+- Publish the accepted aggregate and lifecycle entries atomically at the node boundary. On replay, preserve the latest aggregate and ledger rather than rolling state backward or duplicating entries.
+- For `NO_UPDATE`, leave the Investigation, ledger, and idempotency registry unchanged.
+- On post-initialization interpretation or application failure, preserve the last accepted Investigation and ledger, record an appropriate runtime error/observation, and continue to the Main-Agent Decision node.
+- Clear the pending analyzed-event identity after it has been handled so an older event cannot be reinterpreted on a later graph pass.
+
+Verification:
+- Test that only the newly pending analyzed event triggers interpretation.
+- Test decision correlation and Evidence resolution, including absent optional Evidence.
+- Test accepted updates, no-update, invalid source references, application rejection, and idempotent replay.
+- Test that interpretation/application failures preserve accepted state and allow graph continuation.
+- Test graph routing from Tool Analyzer through Investigation to Main-Agent Decision, while preserving existing critic and terminal routes.
+
+#### Group 4 — Main-Agent context and end-to-end integration verification
+
+Scope:
+- Extend the Main-Agent context builder with a bounded summary of the authoritative Investigation: objective/status/revision, Question and Finding content/status, and relevant relationships.
+- Do not expose the complete lifecycle ledger or idempotency registry to the Main Agent.
+- Verify the complete capability-result → Tool Analyzer → Investigation → Main-Agent Decision cycle.
+
+Verification:
+- Test the bounded Investigation context and ensure unrelated runtime state is not added.
+- Run focused tests for the modified Agentic Loop components.
+- Run the relevant integration tests and confirm that initialization, update, no-update, failure preservation, and graph continuation behave according to Decisions 1–12.
+
+#### Patch and verification discipline
+
+1. Before preparing each group, fetch the exact current source and relevant test files from the target branch; do not rely on stale snippets or inferred test paths.
+2. Provide complete manual patches for source and test files. Do not directly commit source/test changes through GitHub.
+3. After the user applies a group, fetch the saved branch files and review the actual applied contents before proceeding.
+4. Run the focused tests for that group before starting the next group. Do not mark a group complete based only on source review.
+5. Keep the implementation within the agreed invocation-scoped LangGraph design. Do not add durable checkpoint recovery, cross-process idempotency, automatic retry scheduling, a new Evidence repository, or speculative orchestration.
+
+**Status: Implementation order — AGREED.** This sequence is a preparation and execution plan; no runtime integration code or tests have yet been implemented by this plan.

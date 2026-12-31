@@ -3702,3 +3702,18 @@ The model is the return contract of the Investigation Agent's event-interpretati
 A single outcome type keeps the operation's return contract explicit and straightforward while preserving the distinction between interpretation and application.
 
 **Status: Decision 6 — AGREED.** This records the proposed result contract only. The model, prompt, and runtime handling have not yet been implemented or tested.
+
+
+### 20.8 Decision 7 — Event provenance for proposed Investigation changes
+
+**Decision: Adopt Option A — include only events that directly support a proposed domain change in proposal provenance.**
+
+The event-interpretation context and the proposal's source-event provenance serve different purposes. The Investigation Agent may receive related Main-Agent decision events as context, but those events do not automatically become proposal provenance.
+
+The `InvestigationUpdateProposal.source_event_ids` envelope, and the source-event IDs on individual transitions, must identify the events that directly justify the proposed Investigation changes.
+
+For example, a `CAPABILITY_ATTEMPT_ANALYZED` event that provides the observation supporting a new Finding or Question transition belongs in provenance. A related Main-Agent decision event that merely explains why the capability was selected may inform interpretation without being cited as the source of the resulting domain change.
+
+This preserves the distinction between **context used to interpret an observation** and **event provenance that justifies an accepted domain-state change**. It also keeps lifecycle-ledger provenance meaningful and traceable.
+
+**Status: Decision 7 — AGREED.** This defines provenance semantics; runtime event correlation and proposal validation remain implementation/design work.

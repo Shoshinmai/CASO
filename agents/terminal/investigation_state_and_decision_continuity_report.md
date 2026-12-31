@@ -3606,3 +3606,38 @@ The Main-Agent event stream and Investigation lifecycle ledger remain separate: 
 
 **Status: Decisions 1 and 2 — AGREED.** Runtime integration has not yet been implemented or tested. The existing Investigation application milestone (Steps 1–6 in Section 19) remains complete within its previously documented scope; these integration decisions define subsequent work and do not expand that completed milestone retroactively.
 
+
+
+### 20.4 Decision 3 — Placement of Investigation interpretation in the LangGraph workflow
+
+**Decision: Adopt Option A — use a dedicated Investigation node after the Tool Analyzer node.**
+
+The agreed workflow is:
+
+```text
+Capability Node
+      |
+      v
+Tool Analyzer Node
+      |
+      | publishes CAPABILITY_ATTEMPT_ANALYZED
+      v
+Investigation Node
+      |
+      | interprets the analyzed result, proposes an update,
+      | and passes the proposal through deterministic application
+      v
+Main Agent Decision Node
+```
+
+The responsibilities remain distinct:
+
+- **Tool Analyzer Node:** interprets the capability result into an analyzed observation and publishes the corresponding `CAPABILITY_ATTEMPT_ANALYZED` event.
+- **Investigation Node:** invokes the event-interpretation operation of the existing Investigation Agent against the current Investigation and relevant event context. It then submits the resulting `InvestigationUpdateProposal` to the deterministic application boundary.
+- **Main Agent Decision Node:** chooses the next action using the Investigation State made available by the preceding node.
+
+A dedicated node makes the domain interpretation boundary explicit and independently testable. It also preserves the separation between capability-result analysis and interpretation of investigative progress. Integrating both responsibilities inside the Tool Analyzer was considered but not selected.
+
+The node must preserve the current Investigation when interpretation produces no meaningful update; it must not manufacture a domain change merely to advance the workflow. The exact no-op representation and proposal contract remain to be settled separately.
+
+**Status: Decision 3 — AGREED.** This records workflow placement only. It does not claim that the node, routing, or runtime integration has been implemented or tested.

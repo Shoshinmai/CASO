@@ -3775,3 +3775,53 @@ This separates capability execution and retention from domain interpretation and
 This decision does not define automatic retries, retry limits, or recovery scheduling. Those mechanisms remain unspecified and should not be added without a concrete requirement.
 
 **Status: Decision 10 — AGREED.** The failure policy is a design decision; runtime error recording, state-preserving node behavior, and graph continuation have not yet been implemented or tested.
+
+
+### 20.12 Decision 11 — Failure during initial Investigation construction
+
+**Decision: Fail invocation initialization cleanly if the initial Investigation cannot be constructed.**
+
+The initial Investigation is a required part of the active Agentic Loop state. The Main Agent must not begin making decisions without an authoritative Investigation aggregate.
+
+If the Investigation Agent fails to produce a valid initial-question proposal, or deterministic construction of the initial aggregate fails, initialization must fail. The initializer must not silently continue without an Investigation and must not fabricate fallback Questions.
+
+This boundary is intentionally different from Decision 10. Decision 10 applies after a valid Investigation has already been established and protects the last accepted state from later interpretation/application failures. At initialization there is no accepted Investigation to preserve, so continuing would violate the state contract.
+
+**Status: Decision 11 — AGREED.** The initialization failure behavior has not yet been implemented or tested.
+
+### 20.13 Decision 12 — Initial Investigation lifecycle ledger
+
+**Decision: Initialize the Investigation lifecycle ledger as an empty list.**
+
+The INVESTIGATION_STARTED event remains in the Main-Agent invocation event stream. It records the runtime start of the Investigation and is not duplicated as an initial lifecycle-ledger entry.
+
+The lifecycle ledger records accepted, interpreted changes to the Investigation domain aggregate. It therefore begins empty and receives records only when a subsequent Investigation update is successfully accepted by the deterministic application boundary.
+
+This preserves the separation between:
+- **Main-Agent event stream:** records runtime events, including INVESTIGATION_STARTED.
+- **Investigation lifecycle ledger:** records accepted domain-state transitions and changes.
+
+No synthetic creation record or second initialization-recording mechanism is introduced.
+
+**Status: Decision 12 — AGREED.** Initial ledger construction and publication through TerminalState have not yet been implemented or tested.
+
+### 20.14 Consolidated runtime-integration decision status
+
+The runtime-integration design decisions recorded in this section are now agreed:
+
+1. Extend the existing Investigation Agent with a separate event-interpretation operation.
+2. Trigger interpretation after CAPABILITY_ATTEMPT_ANALYZED.
+3. Place interpretation in a dedicated LangGraph node after the Tool Analyzer.
+4. Supply focused context: current Investigation, triggering analyzed event, related decision context when available, and referenced Evidence content.
+5. Represent no meaningful change as a separate NO_UPDATE interpretation outcome.
+6. Use one structured interpretation-outcome contract with conditional proposal validation.
+7. Include only directly supporting events in proposal provenance.
+8. Keep the authoritative Investigation aggregate, lifecycle ledger, and idempotency records in TerminalState.
+9. Correlate capability attempts with Main-Agent decisions using the existing decision_id.
+10. On post-initialization interpretation/application failure, preserve the last accepted Investigation State and continue the Main-Agent loop.
+11. Fail invocation initialization cleanly if the initial Investigation cannot be constructed.
+12. Initialize the Investigation lifecycle ledger as empty; keep INVESTIGATION_STARTED in the separate runtime event stream.
+
+These decisions define the intended integration boundary. **They do not mean that runtime integration has been implemented or tested.** The previously completed Investigation application milestone in Section 19 remains complete within its documented single-process, in-memory scope.
+
+The next activity is implementation preparation: map the agreed contracts onto the current source files, confirm state typing and graph routing details, identify the exact dependency construction points, and prepare a minimal ordered set of manual source patches and focused tests. Source and test files are not changed by this report update.

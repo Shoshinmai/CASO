@@ -3717,3 +3717,22 @@ For example, a `CAPABILITY_ATTEMPT_ANALYZED` event that provides the observation
 This preserves the distinction between **context used to interpret an observation** and **event provenance that justifies an accepted domain-state change**. It also keeps lifecycle-ledger provenance meaningful and traceable.
 
 **Status: Decision 7 — AGREED.** This defines provenance semantics; runtime event correlation and proposal validation remain implementation/design work.
+
+
+### 20.9 Decision 8 — Location of authoritative Investigation state in LangGraph
+
+**Decision: Adopt Option A — retain the Investigation aggregate and its associated runtime records directly in `TerminalState`.**
+
+The active LangGraph state will carry dedicated fields for:
+
+- **Investigation aggregate:** the authoritative current `Investigation`.
+- **Investigation lifecycle ledger:** the accepted `InvestigationLifecycleRecord` entries.
+- **Investigation idempotency records:** the caller-owned proposal application records needed to support idempotent application during the invocation.
+
+The Investigation node reads the current values and publishes updated values after successful application. The Main Agent context builder reads the authoritative aggregate and constructs the Investigation context needed by the decision model.
+
+The Main-Agent event stream remains a separate state responsibility. Runtime events record what occurred in the Agentic Loop; the Investigation lifecycle ledger records accepted domain-state changes. They are not merged.
+
+This choice keeps invocation-scoped mutable Investigation state within the existing LangGraph state boundary and avoids introducing a separate runtime state service or synchronization mechanism without a present requirement.
+
+**Status: Decision 8 — AGREED.** This is a state-ownership design decision; the fields, reducers, initialization, and node integration have not yet been implemented or tested.

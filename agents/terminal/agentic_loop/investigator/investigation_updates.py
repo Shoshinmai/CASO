@@ -24,6 +24,7 @@ from agents.terminal.agentic_loop.investigator.investigation_models import (
     Investigation,
     InvestigationFinding,
     InvestigationQuestion,
+    InvestigationStatus,
 )
 from agents.terminal.agentic_loop.investigator.investigation_proposals import (
     InvestigationUpdateProposal,
@@ -218,6 +219,14 @@ async def apply_investigation_update(
             f"but current revision is {current.revision}."
         )
 
+    if current.status in {
+        InvestigationStatus.COMPLETED,
+        InvestigationStatus.FAILED,
+    }:
+        raise InvestigationUpdateValidationError(
+            "A terminal Investigation cannot accept further updates."
+        )
+
     try:
         await _validate_external_references(
             investigation=current,
@@ -363,25 +372,25 @@ async def apply_investigation_update(
             )
             final_status = transitioned.status
 
-        candidate = Investigation.model_validate(
-            {
-                **current.model_dump(mode="python"),
-                "status": final_status,
-                "revision": resulting_revision,
-                "questions": [*questions, *new_questions],
-                "findings": [*findings, *new_findings],
-            }
-        )
-        # The validator requires the candidate revision to remain unchanged;
-        # validate the pre-commit state, then increment exactly once.
-        pre_commit_candidate = candidate.model_copy(
-            update={"revision": current.revision}
-        )
+            candidate = Investigation.model_validate(
+                {
+                    **current.model_dump(mode="python"),
+                    "status": final_status,
+                    "revision": current.revision,
+                    "questions": [*questions, *new_questions],
+                    "findings": [*findings, *new_findings],
+                }
+            )
+
         validate_candidate_investigation(
             original=current,
-            candidate=pre_commit_candidate,
+            candidate=candidate,
             proposal=proposal,
         )
+
+        # Increment the revision only after the complete candidate
+        # has passed all domain and cross-entity validation.
+        candidate = candidate.model_copy(update={"revision": resulting_revision})
     except InvestigationUpdateValidationError:
         raise
     except Exception as exc:

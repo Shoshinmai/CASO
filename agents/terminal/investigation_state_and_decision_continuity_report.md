@@ -3756,3 +3756,22 @@ Therefore, the agreed correlation contract does not require introducing a second
 This decision adopts and uses the existing explicit correlation field. It does not establish that the Investigation node's lookup has been implemented.
 
 **Status: Decision 9 — AGREED.** Existing event-model support is source-confirmed; integration of the correlation into Investigation context assembly remains unimplemented and untested.
+
+
+### 20.11 Decision 10 — Failure handling for Investigation interpretation and application
+
+**Decision: Adopt Option A — preserve the last accepted Investigation State and continue the Main-Agent loop.**
+
+An Investigation interpretation or application failure must not, by itself, terminate the Main-Agent Agentic Loop or invalidate a capability result that has already been retained.
+
+The agreed behavior is:
+
+- **Interpretation failure:** retain the current authoritative Investigation aggregate and lifecycle ledger. Record an appropriate runtime error/observation and continue to the Main Agent Decision Node using the last successfully accepted Investigation State.
+- **Application failure or rejection:** do not publish a partially updated Investigation aggregate or lifecycle ledger. Preserve the previous accepted values, record an appropriate runtime error/observation, and continue to the Main Agent Decision Node using the last successfully accepted Investigation State.
+- **Capability result and Evidence:** remain retained independently of whether Investigation interpretation or application succeeds.
+
+This separates capability execution and retention from domain interpretation and domain-state application. The Investigation subsystem contributes structured progress but is not made a single point of failure for the Main Agent.
+
+This decision does not define automatic retries, retry limits, or recovery scheduling. Those mechanisms remain unspecified and should not be added without a concrete requirement.
+
+**Status: Decision 10 — AGREED.** The failure policy is a design decision; runtime error recording, state-preserving node behavior, and graph continuation have not yet been implemented or tested.

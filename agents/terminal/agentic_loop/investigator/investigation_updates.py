@@ -330,7 +330,7 @@ async def apply_investigation_update(
         if proposal.investigation_transition is not None
         else current.status
     )
-
+    
     try:
         staged_candidate = Investigation.model_validate(
             {
@@ -361,6 +361,7 @@ async def apply_investigation_update(
 
         final_status = current.status
         investigation_transition_record = None
+
         if proposal.investigation_transition is not None:
             transitioned, investigation_transition_record = (
                 apply_investigation_transition(
@@ -372,15 +373,17 @@ async def apply_investigation_update(
             )
             final_status = transitioned.status
 
-            candidate = Investigation.model_validate(
-                {
-                    **current.model_dump(mode="python"),
-                    "status": final_status,
-                    "revision": current.revision,
-                    "questions": [*questions, *new_questions],
-                    "findings": [*findings, *new_findings],
-                }
-            )
+        # Construct the complete candidate regardless of whether
+        # an Investigation lifecycle transition was proposed.
+        candidate = Investigation.model_validate(
+            {
+                **current.model_dump(mode="python"),
+                "status": final_status,
+                "revision": current.revision,
+                "questions": [*questions, *new_questions],
+                "findings": [*findings, *new_findings],
+            }
+        )
 
         validate_candidate_investigation(
             original=current,
@@ -390,7 +393,10 @@ async def apply_investigation_update(
 
         # Increment the revision only after the complete candidate
         # has passed all domain and cross-entity validation.
-        candidate = candidate.model_copy(update={"revision": resulting_revision})
+        candidate = candidate.model_copy(
+            update={"revision": resulting_revision}
+        )
+
     except InvestigationUpdateValidationError:
         raise
     except Exception as exc:

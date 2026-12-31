@@ -3736,3 +3736,23 @@ The Main-Agent event stream remains a separate state responsibility. Runtime eve
 This choice keeps invocation-scoped mutable Investigation state within the existing LangGraph state boundary and avoids introducing a separate runtime state service or synchronization mechanism without a present requirement.
 
 **Status: Decision 8 — AGREED.** This is a state-ownership design decision; the fields, reducers, initialization, and node integration have not yet been implemented or tested.
+
+
+### 20.10 Decision 9 — Correlation between a capability attempt and its Main-Agent decision
+
+**Decision: Adopt Option A — use the explicit decision identifier carried by capability-attempt events.**
+
+The relationship between a Main-Agent decision and the capability attempt it selects must be explicit, not inferred from event order or text.
+
+A source review of the current `agents/terminal/agentic_loop/events/event_models.py` confirms that this correlation is already represented:
+
+- `AgentDecisionRecordedEvent` carries a `decision_id`.
+- `CapabilityAttemptStartedEvent` carries the corresponding `decision_id`.
+- `CapabilityAttemptAnalyzedEvent` also carries the `decision_id` and `attempt_id`.
+- Event-batch validation checks that a recorded decision precedes its attempt start when both are present, and that the analyzed event's decision ID matches the attempt-start event's decision ID.
+
+Therefore, the agreed correlation contract does not require introducing a second correlation identifier. The Investigation node can use the triggering analyzed event's `decision_id` to locate the related `AgentDecisionRecordedEvent` in the invocation event stream. The decision remains interpretation context only; it does not automatically become proposal provenance.
+
+This decision adopts and uses the existing explicit correlation field. It does not establish that the Investigation node's lookup has been implemented.
+
+**Status: Decision 9 — AGREED.** Existing event-model support is source-confirmed; integration of the correlation into Investigation context assembly remains unimplemented and untested.

@@ -3659,3 +3659,46 @@ The triggering analyzed event is the center of the interpretation context. The r
 The Investigation Agent uses this context to produce an interpretation outcome. The deterministic application boundary independently validates source-event and Evidence references before accepting any proposed domain changes. Supplying Evidence content to the model does not replace that validation.
 
 **Status: Decision 4 — AGREED.** The context boundary is a design decision; its runtime data assembly and retrieval have not yet been implemented or tested.
+
+
+### 20.6 Decision 5 — Representation of an interpretation with no meaningful update
+
+**Decision: Adopt Option A — represent no-update as a separate interpretation outcome, not as an empty update proposal.**
+
+The existing `InvestigationUpdateProposal` contract requires at least one proposed change. That invariant is retained: every valid update proposal must represent an actual intended domain change.
+
+The Investigation Agent's interpretation operation therefore has two possible outcomes:
+
+- **UPDATE_PROPOSED:** an actual `InvestigationUpdateProposal` is produced and passed to the deterministic application boundary.
+- **NO_UPDATE:** no proposal is produced; the current Investigation remains unchanged and the graph continues to the Main Agent Decision Node.
+
+A no-update outcome must not be sent to `apply_investigation_update()`. It does not increment the Investigation revision or create lifecycle-ledger records.
+
+This keeps no-op interpretation separate from domain-state mutation and avoids weakening the existing update-proposal contract.
+
+**Status: Decision 5 — AGREED.** The outcome handling is a design decision and has not yet been implemented or tested.
+
+### 20.7 Decision 6 — Structured contract for the interpretation outcome
+
+**Decision: Adopt Option A — use one structured interpretation-outcome model with conditional payload validation.**
+
+The event-interpretation operation returns one structured result with the following conceptual fields:
+
+```python
+class InvestigationInterpretationOutcome:
+    status: Literal["UPDATE_PROPOSED", "NO_UPDATE"]
+    proposal: InvestigationUpdateProposal | None
+    reason: str
+```
+
+The contract must enforce:
+
+- **UPDATE_PROPOSED:** `proposal` is required.
+- **NO_UPDATE:** `proposal` must be absent.
+- **Both outcomes:** `reason` is required and briefly explains the interpretation.
+
+The model is the return contract of the Investigation Agent's event-interpretation operation. It does not replace or weaken `InvestigationUpdateProposal`; the proposal remains the separate structured payload passed to the deterministic application boundary when an update is warranted.
+
+A single outcome type keeps the operation's return contract explicit and straightforward while preserving the distinction between interpretation and application.
+
+**Status: Decision 6 — AGREED.** This records the proposed result contract only. The model, prompt, and runtime handling have not yet been implemented or tested.

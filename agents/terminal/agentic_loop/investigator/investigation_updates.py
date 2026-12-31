@@ -1,7 +1,10 @@
 from __future__ import annotations
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, MutableMapping
 from datetime import datetime
 
+from agents.terminal.agentic_loop.investigator.investigation_contracts import (
+    InvestigationIdempotencyRecord,
+)
 from agents.terminal.agentic_loop.investigator.investigation_models import (
     FindingStatus,
     Investigation,
@@ -34,6 +37,10 @@ async def apply_investigation_update(
     evidence_store: EvidenceStore,
     id_generator: IdGenerator,
     clock: Clock,
+    idempotency_records: MutableMapping[
+        str,
+        InvestigationIdempotencyRecord,
+    ],
 ) -> Investigation:
     """Validate and apply an Investigation update.
 
@@ -43,6 +50,8 @@ async def apply_investigation_update(
     - evidence_store provides thread-scoped Evidence lookup.
     - id_generator supplies IDs for application-created records.
     - clock supplies the accepted update timestamp.
+    - idempotency_records stores accepted proposal records, keyed by proposal ID.
+      The caller owns the mapping and its lifetime.
 
     The application boundary does not own or construct these dependencies.
 

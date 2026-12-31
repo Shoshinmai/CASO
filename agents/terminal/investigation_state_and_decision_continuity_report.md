@@ -3462,3 +3462,28 @@ No additional Step 3 contract blocker was identified in the reviewed implementat
 **Step 3 — Complete the application contract types: COMPLETE.** The final two requested corrections are present, and the reviewed contract module implements the agreed typed result, exception hierarchy, unified lifecycle record and typed transition details, accepted-result snapshot, and idempotency record contracts.
 
 **Next: Step 4 — Inject dependencies:** separate source-event validator, Evidence validator, ID generator, and clock. Do not begin Step 5 application orchestration ahead of the agreed sequence. Continue to defer tests until Step 6.
+
+### 19.38 Step 4 asynchronous application boundary and dependency contracts
+
+The application boundary `apply_investigation_update()` will be asynchronous. This decision was made because the existing `EvidenceStore` exposes an asynchronous, thread-scoped `get(thread_id, evidence_id)` operation. Making the application boundary asynchronous allows it to use the existing EvidenceStore directly rather than introducing synchronous wrappers or moving Evidence validation outside the boundary.
+
+The dependency contract consists of four injected dependencies:
+
+1. **Source-event validator:** an asynchronous callable receiving the Investigation and the proposal's source-event IDs. Its implementation validates that referenced events exist and belong to the relevant Investigation and thread. The event log currently resides in LangGraph state; no separate Investigation Event Store will be introduced for this purpose.
+2. **EvidenceStore:** the existing `agents.terminal.evidence.store.EvidenceStore` Protocol. Its thread-scoped lookup is the authoritative access path for validating referenced Evidence.
+3. **ID generator:** a synchronous callable returning a string ID. Step 5 will use it for application-created Questions, Findings, lifecycle records, and idempotency records.
+4. **Clock:** a synchronous callable returning a datetime. Step 5 will capture one timestamp for an accepted proposal and reuse it across the records created by that application. The existing contract normalization will convert the timestamp to UTC and reject naive timestamps.
+
+The public function remains in `investigation_updates.py`. No new application service, dependency container, Event Store, or Evidence validation framework is introduced. Transition algorithms remain in `investigation_transitions.py`, and result, exception, lifecycle-ledger, and idempotency contracts remain in `investigation_contracts.py`.
+
+The function signature now exposes these dependencies, but the existing append-only implementation has not yet been replaced and does not consume them. That implementation work belongs to Step 5. The function's asynchronous signature also means existing callers and tests using the previous synchronous API must be migrated; test migration remains deferred to Step 6.
+
+#### Scope and verification
+
+The updated `investigation_updates.py` was fetched from the agreed branch and reviewed. The dependency imports, callable contracts, asynchronous signature, and keyword-only dependency parameters match this decision.
+
+Relevant production files were inspected for direct calls to `apply_investigation_update()`; no production call was found in the inspected files. Existing calls in `test_investigation_updates.py` still use the old signature and are intentionally deferred for Step 6.
+
+No tests were run. No atomic application orchestration, persistence, concurrency mechanism, or runtime-graph integration was implemented as part of this step.
+
+**Status:** The asynchronous application-boundary and dependency contracts are established. Step 4 still requires final integration review before closure. Step 5 remains the implementation of deterministic atomic application.

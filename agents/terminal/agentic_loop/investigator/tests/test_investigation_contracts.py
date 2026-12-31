@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -6,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from agents.terminal.agentic_loop.investigator.investigation_contracts import (
+    FindingLifecycleDetails,
     InvestigationAcceptedResultSnapshot,
     InvestigationEntityType,
     InvestigationIdempotencyRecord,
@@ -27,9 +27,7 @@ def _investigation() -> Investigation:
         thread_id="thread-123",
         objective="Investigate database connectivity.",
         questions=[
-            InvestigationQuestion(
-                content="Why is database connectivity failing?"
-            )
+            InvestigationQuestion(content="Why is database connectivity failing?")
         ],
         revision=1,
     )
@@ -113,9 +111,7 @@ def test_lifecycle_transition_rejects_mismatched_details_type():
             source_event_ids=(_uuid(),),
             occurred_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
             resulting_revision=1,
-            transition_details=QuestionLifecycleDetails(
-                blocker_description="This does not apply to IN_PROGRESS."
-            ),
+            transition_details=FindingLifecycleDetails(),
         )
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Awaitable, Callable, MutableMapping
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID
 
 from agents.terminal.agentic_loop.investigator.investigation_contracts import (
@@ -35,7 +35,6 @@ from agents.terminal.agentic_loop.investigator.investigation_transitions import 
     validate_candidate_investigation,
 )
 from agents.terminal.evidence.store import EvidenceStore
-
 
 SourceEventValidator = Callable[
     [Investigation, tuple[str, ...]],
@@ -174,9 +173,7 @@ async def apply_investigation_update(
         raise TypeError("idempotency_records must be a mutable mapping.")
 
     try:
-        current = Investigation.model_validate(
-            investigation.model_dump(mode="python")
-        )
+        current = Investigation.model_validate(investigation.model_dump(mode="python"))
     except Exception as exc:
         raise InvestigationUpdateValidationError(
             "The current Investigation aggregate is invalid."
@@ -293,9 +290,7 @@ async def apply_investigation_update(
     staged_questions_by_id = {
         question.question_id: question for question in staged_questions
     }
-    staged_findings_by_id = {
-        finding.finding_id: finding for finding in staged_findings
-    }
+    staged_findings_by_id = {finding.finding_id: finding for finding in staged_findings}
 
     for transition in proposal.question_transitions:
         question = staged_questions_by_id.get(transition.question_id)
@@ -373,8 +368,8 @@ async def apply_investigation_update(
                 **current.model_dump(mode="python"),
                 "status": final_status,
                 "revision": resulting_revision,
-                "questions": questions,
-                "findings": findings,
+                "questions": [*questions, *new_questions],
+                "findings": [*findings, *new_findings],
             }
         )
         # The validator requires the candidate revision to remain unchanged;
@@ -406,9 +401,7 @@ async def apply_investigation_update(
             "The injected clock must return a timezone-aware datetime."
         ) from exc
 
-    accepted_at = accepted_at.astimezone().astimezone(
-        __import__("datetime").timezone.utc
-    )
+    accepted_at = accepted_at.astimezone(timezone.utc)
 
     ledger_entries: list[InvestigationLifecycleRecord] = []
 
@@ -479,9 +472,7 @@ async def apply_investigation_update(
                     resume_condition=transition.resume_condition,
                     blocker_resolution=transition.blocker_resolution,
                     reopening_reason=transition.reopening_reason,
-                    reopening_evidence_ids=tuple(
-                        transition.reopening_evidence_ids
-                    ),
+                    reopening_evidence_ids=tuple(transition.reopening_evidence_ids),
                 ),
             )
         )
@@ -506,9 +497,7 @@ async def apply_investigation_update(
                 occurred_at=accepted_at,
                 resulting_revision=resulting_revision,
                 transition_details=FindingLifecycleDetails(
-                    supporting_evidence_ids=tuple(
-                        transition.supporting_evidence_ids
-                    ),
+                    supporting_evidence_ids=tuple(transition.supporting_evidence_ids),
                     contradicting_evidence_ids=tuple(
                         transition.contradicting_evidence_ids
                     ),

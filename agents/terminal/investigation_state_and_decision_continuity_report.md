@@ -3641,3 +3641,21 @@ A dedicated node makes the domain interpretation boundary explicit and independe
 The node must preserve the current Investigation when interpretation produces no meaningful update; it must not manufacture a domain change merely to advance the workflow. The exact no-op representation and proposal contract remain to be settled separately.
 
 **Status: Decision 3 — AGREED.** This records workflow placement only. It does not claim that the node, routing, or runtime integration has been implemented or tested.
+
+
+### 20.5 Decision 4 — Context supplied to the Investigation Agent
+
+**Decision: Adopt Option A — provide focused event context.**
+
+The event-interpretation operation of the Investigation Agent receives:
+
+1. **Current Investigation aggregate:** the authoritative Questions, Findings, their current statuses, Investigation status, and revision.
+2. **Triggering `CAPABILITY_ATTEMPT_ANALYZED` event:** the analyzed observation and its Evidence reference, together with the event identity and provenance needed for the proposal.
+3. **Related Main-Agent decision event, when available:** the decision context associated with the capability attempt, including its rationale and any referenced Question IDs.
+4. **Referenced Evidence content:** Evidence is resolved through the existing EvidenceStore and supplied for interpretation, rather than relying only on the summarized observation.
+
+The triggering analyzed event is the center of the interpretation context. The related decision and referenced Evidence are supporting context; unrelated runtime history and unrestricted execution memory are not supplied.
+
+The Investigation Agent uses this context to produce an interpretation outcome. The deterministic application boundary independently validates source-event and Evidence references before accepting any proposed domain changes. Supplying Evidence content to the model does not replace that validation.
+
+**Status: Decision 4 — AGREED.** The context boundary is a design decision; its runtime data assembly and retrieval have not yet been implemented or tested.

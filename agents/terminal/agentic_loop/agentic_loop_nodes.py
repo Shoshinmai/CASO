@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from agents.terminal.agentic_loop.agentic_loop_critic_models import (
@@ -32,8 +33,20 @@ from agents.terminal.agentic_loop.events.event_publisher import (
     append_investigation_event,
     next_event_sequence,
 )
+from agents.terminal.agentic_loop.investigator.investigation_agent import (
+    interpret_investigation_event,
+)
+from agents.terminal.agentic_loop.investigator.investigation_interpretation import (
+    InvestigationInterpretationInput,
+    InvestigationInterpretationStatus,
+)
+from agents.terminal.agentic_loop.investigator.investigation_updates import (
+    apply_investigation_update,
+)
+from agents.terminal.evidence.sqlite_store import get_workspace_evidence_store
 from agents.terminal.observer.agentic_loop_observation_models import (
     ObservationRecord,
+    ObservationSource,
     ToolExecutionOutcome,
 )
 from agents.terminal.output.models import AgentOutput, OutputType
@@ -346,7 +359,6 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
     }
 
 
-
 async def agentic_loop_tool_analyzer_node(
     state: TerminalState,
 ) -> dict:
@@ -432,8 +444,7 @@ async def agentic_loop_tool_analyzer_node(
 
         if tool_result is None:
             raise RuntimeError(
-                "Cannot analyze an execution attempt without its "
-                "ToolResultRecord."
+                "Cannot analyze an execution attempt without its " "ToolResultRecord."
             )
 
         if tool_result.outcome == ToolExecutionOutcome.NOT_ATTEMPTED:
@@ -493,6 +504,276 @@ async def agentic_loop_tool_analyzer_node(
         "agentic_loop_investigation_events": events,
     }
 
+async def agentic_loop_investigation_node(state: TerminalState) -> dict:
+    """Interpret one newly analyzed capability event and apply its proposal."""
+
+    pending_event_id = state.get("agentic_loop_pending_analyzed_event_id")
+
+    if pending_event_id is None:
+        return {}
+
+    observations = _observations(state)
+
+    def failure_update(exc: Exception) -> dict:
+        """Clear the trigger and record a bounded integration failure."""
+
+        sequence = (
+            max(
+                (record.sequence for record in observations),
+                default=0,
+            )
+            + 1
+        )
+
+        observation = ObservationRecord(
+            sequence=sequence,
+            source=ObservationSource.RUNTIME,
+            source_name="investigation_agent",
+            content=(
+                "Investigation interpretation/application failed: "
+                f"{type(exc).__name__}: {exc}"
+            )[:2_000],
+        )
+
+        return {
+            "agentic_loop_pending_analyzed_event_id": None,
+            "agentic_loop_observations": [
+                *observations,
+                observation,
+            ],
+        }
+
+    try:
+        # ======================================================
+        # RESOLVE THE EXACT ANALYZED EVENT
+        # ======================================================
+
+        investigation_id = state.get("agentic_loop_investigation_id")
+        investigation = state.get("agentic_loop_investigation")
+
+        if not investigation_id or investigation is None:
+            raise RuntimeError("Investigation state is not initialized.")
+
+        events = list(state.get("agentic_loop_investigation_events") or [])
+
+        matching_events = [
+            event for event in events if event.event_id == pending_event_id
+        ]
+
+        if len(matching_events) != 1:
+            raise RuntimeError(
+                "The pending analyzed-event ID must resolve to exactly "
+                "one event in the current invocation event log."
+            )
+
+        analyzed_event = matching_events[0]
+
+        if not isinstance(analyzed_event, CapabilityAttemptAnalyzedEvent):
+            raise RuntimeError(
+                "The pending event does not identify a "
+                "CAPABILITY_ATTEMPT_ANALYZED event."
+            )
+
+        if analyzed_event.investigation_id != investigation_id:
+            raise RuntimeError(
+                "The analyzed event belongs to a different Investigation."
+            )
+
+        if investigation.investigation_id != investigation_id:
+            raise RuntimeError(
+                "The current Investigation identity does not match "
+                "the invocation event log."
+            )
+
+        # ======================================================
+        # RESOLVE THE RELATED MAIN-AGENT DECISION
+        # ======================================================
+
+        matching_decisions = [
+            event
+            for event in events
+            if (
+                isinstance(event, AgentDecisionRecordedEvent)
+                and event.decision_id == analyzed_event.decision_id
+            )
+        ]
+
+        if len(matching_decisions) != 1:
+            raise RuntimeError(
+                "The analyzed event must resolve to exactly one "
+                "matching Main-Agent decision event."
+            )
+
+        decision_event = matching_decisions[0]
+
+        if decision_event.investigation_id != investigation_id:
+            raise RuntimeError(
+                "The related decision event belongs to a different Investigation."
+            )
+
+        # ======================================================
+        # RESOLVE OPTIONAL EVIDENCE
+        # ======================================================
+
+        thread_id = _thread_id(state)
+        workspace_root = state.get("workspace")
+
+        evidence_store = get_workspace_evidence_store(workspace_root)
+
+        evidence_context: list[str] = []
+
+        if analyzed_event.evidence_id is not None:
+            evidence = await evidence_store.get(
+                thread_id,
+                analyzed_event.evidence_id,
+            )
+
+            if evidence is None:
+                raise RuntimeError(
+                    "The analyzed event references Evidence that "
+                    "could not be resolved."
+                )
+
+            if evidence.evidence_id != analyzed_event.evidence_id:
+                raise RuntimeError("EvidenceStore returned a mismatched Evidence ID.")
+
+            evidence_context.append(
+                f"Evidence ID: {evidence.evidence_id}\n" f"Content:\n{evidence.content}"
+            )
+
+        # ======================================================
+        # BUILD FOCUSED INTERPRETATION CONTEXT
+        # ======================================================
+
+        context = InvestigationInterpretationInput(
+            investigation=investigation,
+            analyzed_event=analyzed_event,
+            decision_event=decision_event,
+            evidence_context=evidence_context,
+        )
+
+        outcome = await interpret_investigation_event(
+            context,
+            model=DEFAULT_AGENTIC_LOOP_MODEL,
+        )
+
+        # ======================================================
+        # NO UPDATE
+        # ======================================================
+
+        if outcome.outcome == InvestigationInterpretationStatus.NO_UPDATE:
+            return {
+                "agentic_loop_pending_analyzed_event_id": None,
+            }
+
+        if outcome.outcome != InvestigationInterpretationStatus.UPDATE_PROPOSED:
+            raise RuntimeError(
+                f"Unsupported Investigation interpretation outcome: "
+                f"{outcome.outcome!r}."
+            )
+
+        proposal = outcome.proposal
+
+        if proposal is None:
+            raise RuntimeError(
+                "UPDATE_PROPOSED did not contain an Investigation proposal."
+            )
+
+        # ======================================================
+        # VALIDATE PROPOSAL SOURCE EVENTS
+        # ======================================================
+
+        async def validate_source_events(
+            candidate_investigation,
+            source_event_ids: tuple[str, ...],
+        ) -> None:
+            if candidate_investigation.investigation_id != investigation_id:
+                raise ValueError(
+                    "Proposal source-event validation received a "
+                    "different Investigation."
+                )
+
+            event_by_id = {
+                event.event_id: event
+                for event in events
+                if event.investigation_id == investigation_id
+            }
+
+            if len(event_by_id) != len(
+                [
+                    event
+                    for event in events
+                    if event.investigation_id == investigation_id
+                ]
+            ):
+                raise ValueError(
+                    "The invocation event log contains duplicate event IDs."
+                )
+
+            missing_event_ids = [
+                event_id for event_id in source_event_ids if event_id not in event_by_id
+            ]
+
+            if missing_event_ids:
+                raise ValueError(
+                    "Proposal references events outside the current "
+                    f"invocation event log: {missing_event_ids}"
+                )
+
+        # ======================================================
+        # APPLY PROPOSAL USING A STAGED IDEMPOTENCY REGISTRY
+        # ======================================================
+
+        staged_idempotency_records = dict(
+            state.get("agentic_loop_investigation_idempotency") or {}
+        )
+
+        result = await apply_investigation_update(
+            investigation=investigation,
+            proposal=proposal,
+            source_event_validator=validate_source_events,
+            evidence_store=evidence_store,
+            id_generator=lambda: str(uuid4()),
+            clock=lambda: datetime.now(timezone.utc),
+            idempotency_records=staged_idempotency_records,
+        )
+
+        # ======================================================
+        # HANDLE IDEMPOTENT REPLAY
+        # ======================================================
+
+        if result.was_replayed:
+            # The replay snapshot may predate later accepted updates.
+            # Preserve the current aggregate, ledger, and registry.
+            return {
+                "agentic_loop_pending_analyzed_event_id": None,
+            }
+
+        # ======================================================
+        # PUBLISH ACCEPTED STATE
+        # ======================================================
+
+        current_ledger = list(state.get("agentic_loop_investigation_ledger") or [])
+
+        updated_ledger = [
+            *current_ledger,
+            *result.ledger_entries,
+        ]
+
+        staged_idempotency_records[proposal.proposal_id] = result.idempotency_record
+
+        return {
+            "agentic_loop_investigation": result.investigation,
+            "agentic_loop_investigation_ledger": updated_ledger,
+            "agentic_loop_investigation_idempotency": (staged_idempotency_records),
+            "agentic_loop_pending_analyzed_event_id": None,
+        }
+
+    except Exception as exc:
+        # Initialization has already succeeded before this node is reached.
+        # Preserve all accepted Investigation state and let the graph continue.
+        return failure_update(exc)
+    
 async def agentic_loop_critic_node(state: TerminalState) -> dict:
     """Consult the critic when the main agent selects CONSULT_CRITIC."""
 

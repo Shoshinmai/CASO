@@ -3899,4 +3899,32 @@ Verification:
 4. Run the focused tests for that group before starting the next group. Do not mark a group complete based only on source review.
 5. Keep the implementation within the agreed invocation-scoped LangGraph design. Do not add durable checkpoint recovery, cross-process idempotency, automatic retry scheduling, a new Evidence repository, or speculative orchestration.
 
-**Status: Implementation order — AGREED.** This sequence is a preparation and execution plan; no runtime integration code or tests have yet been implemented by this plan.
+**Status: Implementation order — AGREED.** Group 1 has since been applied and reviewed against the saved branch files; see Section 20.16. Groups 2–4 remain pending.
+
+### 20.16 Group 1 implementation review — TerminalState and initial Investigation construction
+
+**Status: GROUP 1 IMPLEMENTED; SAVED SOURCE REVIEWED; USER-REPORTED TESTS PASS.**
+
+The Group 1 changes were applied to the target branch and reviewed from the saved files.
+
+Files reviewed:
+
+- `agents/terminal/state.py`
+- `agents/terminal/nodes/task_initializer.py`
+- `agents/terminal/nodes/tests/test_task_initializer.py`
+
+The saved implementation establishes the following:
+
+- `TerminalState` now carries the authoritative `Investigation` aggregate, the invocation-scoped lifecycle ledger, and the invocation-scoped idempotency registry.
+- `task_initializer_node` is asynchronous and invokes the existing `handle_investigation_started()` operation.
+- The initializer uses the existing `DEFAULT_AGENTIC_LOOP_MODEL` constant, shared with the Main Agent, rather than introducing a second model configuration.
+- The initializer retains `INVESTIGATION_STARTED` in the runtime event stream and initializes the lifecycle ledger and idempotency registry as empty collections.
+- Initialization exceptions propagate; the initializer does not return an initialized state without a valid Investigation.
+- The added tests cover successful construction and initial state, propagation of Investigation initialization failure, and rejection of a missing LangGraph thread ID.
+
+The saved test file is located at `agents/terminal/nodes/tests/test_task_initializer.py`. The user reports that all tests pass. The tests have not been independently executed in this review environment.
+
+No Group 1 source changes were made by this review. The saved source review confirms the agreed Group 1 implementation shape. Group 1 does not add the pending analyzed-event identity or modify graph routing; those remain in Group 3 as planned.
+
+**Group 1 review conclusion:** the implementation matches the agreed Group 1 scope. Proceed to Group 2.
+

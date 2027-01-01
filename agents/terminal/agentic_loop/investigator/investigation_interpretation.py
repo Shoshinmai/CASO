@@ -83,7 +83,18 @@ class InvestigationInterpretationOutcome(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     outcome: InvestigationInterpretationStatus
+    reason: str
     proposal: InvestigationUpdateProposal | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value: str) -> str:
+        normalized = value.strip()
+
+        if not normalized:
+            raise ValueError("Interpretation reason must not be blank.")
+
+        return normalized
 
     @model_validator(mode="after")
     def validate_outcome_payload(
@@ -106,4 +117,3 @@ class InvestigationInterpretationOutcome(BaseModel):
             )
 
         return self
-    

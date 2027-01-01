@@ -78,13 +78,26 @@ When no meaningful domain change is justified:
 
 Return exactly one structured InvestigationInterpretationOutcome.
 
+The outcome must include:
+
+- outcome: one of the allowed outcome values.
+- reason: a concise explanation of why the analyzed result does or
+  does not justify changing the Investigation.
+- proposal: an InvestigationUpdateProposal when an update is proposed,
+  otherwise null.
+
 Allowed outcomes:
 
 1. UPDATE_PROPOSED
+   - reason: explain why the proposed domain change is justified.
    - proposal: one valid InvestigationUpdateProposal.
 
 2. NO_UPDATE
+   - reason: explain why the analyzed result does not justify a
+     meaningful Investigation change.
    - proposal: null.
+
+The reason is required for both outcomes. Do not return an empty reason.
 
 Do not return an Investigation aggregate.
 Do not return lifecycle records.

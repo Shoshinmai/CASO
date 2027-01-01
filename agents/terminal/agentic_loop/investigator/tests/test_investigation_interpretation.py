@@ -1,4 +1,3 @@
-
 from uuid import uuid4
 
 import pytest
@@ -48,9 +47,7 @@ def _context():
         thread_id="thread-123",
         objective=started.objective,
         questions=[
-            InvestigationQuestion(
-                content="Why is database connectivity failing?"
-            )
+            InvestigationQuestion(content="Why is database connectivity failing?")
         ],
     )
 
@@ -101,10 +98,7 @@ def test_input_accepts_matching_investigation_and_decision_context():
         context.investigation.investigation_id
         == context.analyzed_event.investigation_id
     )
-    assert (
-        context.decision_event.decision_id
-        == context.analyzed_event.decision_id
-    )
+    assert context.decision_event.decision_id == context.analyzed_event.decision_id
 
 
 def test_input_rejects_decision_for_another_analyzed_event():
@@ -126,6 +120,7 @@ def test_update_proposed_requires_proposal():
     with pytest.raises(ValidationError, match="requires an Investigation update"):
         InvestigationInterpretationOutcome(
             outcome=InvestigationInterpretationStatus.UPDATE_PROPOSED,
+            reason="The analyzed result justifies a new investigation question.",
         )
 
 
@@ -135,6 +130,7 @@ def test_update_proposed_accepts_valid_proposal():
 
     outcome = InvestigationInterpretationOutcome(
         outcome=InvestigationInterpretationStatus.UPDATE_PROPOSED,
+        reason="The analyzed result establishes a new information need.",
         proposal=proposal,
     )
 
@@ -149,6 +145,7 @@ def test_no_update_does_not_accept_proposal():
     with pytest.raises(ValidationError, match="NO_UPDATE"):
         InvestigationInterpretationOutcome(
             outcome=InvestigationInterpretationStatus.NO_UPDATE,
+            reason="The analyzed result does not change the current investigation.",
             proposal=proposal,
         )
 
@@ -156,6 +153,7 @@ def test_no_update_does_not_accept_proposal():
 def test_no_update_accepts_absent_proposal():
     outcome = InvestigationInterpretationOutcome(
         outcome=InvestigationInterpretationStatus.NO_UPDATE,
+        reason="The analyzed result provides no meaningful new information.",
     )
 
     assert outcome.outcome == InvestigationInterpretationStatus.NO_UPDATE
@@ -168,6 +166,7 @@ async def test_interpretation_operation_requests_structured_outcome(monkeypatch)
 
     expected = InvestigationInterpretationOutcome(
         outcome=InvestigationInterpretationStatus.NO_UPDATE,
+        reason="The analyzed result does not justify an investigation update.",
     )
 
     captured = {}
@@ -228,4 +227,19 @@ async def test_interpretation_operation_propagates_llm_failure(monkeypatch):
         await investigation_agent.interpret_investigation_event(
             _context(),
             model="test-model",
+        )
+
+
+def test_interpretation_outcome_requires_reason():
+    with pytest.raises(ValidationError, match="reason"):
+        InvestigationInterpretationOutcome(
+            outcome=InvestigationInterpretationStatus.NO_UPDATE,
+        )
+
+
+def test_interpretation_outcome_rejects_blank_reason():
+    with pytest.raises(ValidationError, match="reason"):
+        InvestigationInterpretationOutcome(
+            outcome=InvestigationInterpretationStatus.NO_UPDATE,
+            reason="   ",
         )

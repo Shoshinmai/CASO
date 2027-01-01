@@ -3928,3 +3928,36 @@ No Group 1 source changes were made by this review. The saved source review conf
 
 **Group 1 review conclusion:** the implementation matches the agreed Group 1 scope. Proceed to Group 2.
 
+### 20.17 Group 2 implementation review — Investigation Agent event interpretation
+
+**Status: GROUP 2 IMPLEMENTED; SAVED SOURCE REVIEWED; USER-REPORTED TESTS PASS; CONTRACT MISMATCH REQUIRES RESOLUTION BEFORE GROUP 2 CAN BE CLOSED.**
+
+The following saved branch files were reviewed:
+
+- `agents/terminal/agentic_loop/investigator/investigation_interpretation.py`
+- `agents/terminal/prompts/investigation_agent_prompt.py`
+- `agents/terminal/agentic_loop/investigator/investigation_agent.py`
+- `agents/terminal/agentic_loop/investigator/tests/test_investigation_interpretation.py`
+
+The saved implementation establishes the following:
+
+- A separate `InvestigationInterpretationInput` contract supplies the current Investigation, one analyzed capability event, an optional related decision event, and optional resolved Evidence context.
+- Input validation checks that the analyzed event belongs to the supplied Investigation and, when supplied, that the decision event belongs to that Investigation and matches the analyzed event's `decision_id`.
+- Evidence context entries are normalized and blank entries are rejected.
+- A separate `InvestigationInterpretationOutcome` contract distinguishes `UPDATE_PROPOSED` from `NO_UPDATE` and rejects inconsistent proposal payloads.
+- The dedicated event-interpretation prompt now includes the serialized structured context through its `{context}` placeholder. The previous missing-placeholder defect is corrected in the saved file.
+- `interpret_investigation_event()` validates its input and model arguments, invokes the LLM with `InvestigationInterpretationOutcome` as the structured response model, and rejects an unexpected returned type.
+- The existing initialization operation remains separate, and the existing `InvestigationUpdateProposal` type is reused rather than replaced.
+- Tests cover input relationships, both outcome variants, inconsistent outcome/payload combinations, structured LLM invocation, context inclusion in the prompt, unexpected LLM output, and LLM failure propagation.
+
+**Review finding — Decision 6 contract mismatch:**
+
+Section 20.7 explicitly requires a `reason` field in the interpretation outcome and states that it is required for both `UPDATE_PROPOSED` and `NO_UPDATE`. The saved `InvestigationInterpretationOutcome` model currently contains only `outcome` and `proposal`; it does not define or validate `reason`. The current tests likewise do not assert the required reason field.
+
+This is not merely a naming difference: the agreed contract makes the reason mandatory, while the implementation omits it. The passing test result therefore does not establish full conformance with Decision 6. The mismatch must be resolved before Group 2 is marked complete. Do not silently treat the report's agreed contract as superseded by the current implementation. The smallest correction is to add a required, non-blank reason field to the outcome model, update the prompt response contract, and update the focused tests for both outcomes.
+
+The user reports that all tests pass after correcting the prompt context placeholder. The tests have not been independently executed in this review environment.
+
+No source or test files were changed by this review. The prompt-context defect is confirmed corrected in the saved source; the missing required `reason` field remains outstanding.
+
+**Group 2 review conclusion:** the implementation is substantially in place, but Group 2 is not yet closed because the outcome model does not fully satisfy the already-agreed Decision 6 contract. Resolve the reason-field mismatch and rerun the focused Investigation Agent tests before proceeding to Group 3.

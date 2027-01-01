@@ -139,6 +139,7 @@ async def task_initializer_node(
         "agentic_loop_pending_decision_id": None,
         "agentic_loop_pending_attempt_id": None,
         "agentic_loop_pending_attempt_sequence": None,
+        "agentic_loop_pending_analyzed_event_id": None,
         "concurrent_execution": True,
         "persistent_memory": PersistentMemory(),
         "ephemeral_execution_state": EphemeralExecutionState(),

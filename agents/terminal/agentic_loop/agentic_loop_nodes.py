@@ -346,6 +346,7 @@ async def agentic_loop_capability_node(state: TerminalState) -> dict:
     }
 
 
+
 async def agentic_loop_tool_analyzer_node(
     state: TerminalState,
 ) -> dict:
@@ -411,6 +412,9 @@ async def agentic_loop_tool_analyzer_node(
 
     pending_attempt_sequence = state.get("agentic_loop_pending_attempt_sequence")
 
+    # No analyzed event is pending unless this invocation publishes one.
+    pending_analyzed_event_id = None
+
     # ==========================================================
     # VALIDATE PENDING ATTEMPT METADATA
     # ==========================================================
@@ -428,7 +432,8 @@ async def agentic_loop_tool_analyzer_node(
 
         if tool_result is None:
             raise RuntimeError(
-                "Cannot analyze an execution attempt without its " "ToolResultRecord."
+                "Cannot analyze an execution attempt without its "
+                "ToolResultRecord."
             )
 
         if tool_result.outcome == ToolExecutionOutcome.NOT_ATTEMPTED:
@@ -470,6 +475,9 @@ async def agentic_loop_tool_analyzer_node(
             analyzed_event,
         )
 
+        # Only publish the identity after the event has been appended.
+        pending_analyzed_event_id = analyzed_event.event_id
+
     # ==========================================================
     # CLEAR PENDING EXECUTION STATE
     # ==========================================================
@@ -481,9 +489,9 @@ async def agentic_loop_tool_analyzer_node(
         "agentic_loop_pending_decision_id": None,
         "agentic_loop_pending_attempt_id": None,
         "agentic_loop_pending_attempt_sequence": None,
+        "agentic_loop_pending_analyzed_event_id": pending_analyzed_event_id,
         "agentic_loop_investigation_events": events,
     }
-
 
 async def agentic_loop_critic_node(state: TerminalState) -> dict:
     """Consult the critic when the main agent selects CONSULT_CRITIC."""

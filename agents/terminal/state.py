@@ -118,6 +118,7 @@ class TerminalState(TypedDict):
 
     # Links the pending analyzer result to its originating decision.
     agentic_loop_pending_decision_id: str | None
+    agentic_loop_pending_analyzed_event_id: str | None
 
     # Identifies the currently pending execution attempt.
     agentic_loop_pending_attempt_id: str | None

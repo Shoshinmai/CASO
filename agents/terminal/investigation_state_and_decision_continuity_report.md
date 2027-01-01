@@ -3899,7 +3899,7 @@ Verification:
 4. Run the focused tests for that group before starting the next group. Do not mark a group complete based only on source review.
 5. Keep the implementation within the agreed invocation-scoped LangGraph design. Do not add durable checkpoint recovery, cross-process idempotency, automatic retry scheduling, a new Evidence repository, or speculative orchestration.
 
-**Status: Implementation order — AGREED.** Group 1 has since been applied and reviewed against the saved branch files; see Section 20.16. Groups 2–4 remain pending.
+**Status: Implementation order — AGREED.** Groups 1 and 2 have since been applied and reviewed against the saved branch files; see Sections 20.16–20.18. Groups 3–4 remain pending.
 
 ### 20.16 Group 1 implementation review — TerminalState and initial Investigation construction
 
@@ -3961,3 +3961,31 @@ The user reports that all tests pass after correcting the prompt context placeho
 No source or test files were changed by this review. The prompt-context defect is confirmed corrected in the saved source; the missing required `reason` field remains outstanding.
 
 **Group 2 review conclusion:** the implementation is substantially in place, but Group 2 is not yet closed because the outcome model does not fully satisfy the already-agreed Decision 6 contract. Resolve the reason-field mismatch and rerun the focused Investigation Agent tests before proceeding to Group 3.
+
+
+### 20.18 Group 2 follow-up review — Required interpretation reason
+
+**Status: GROUP 2 COMPLETE; SAVED SOURCE REVIEWED; USER-REPORTED TESTS PASS.**
+
+Following the contract mismatch recorded in Section 20.17, the user applied the required correction. The saved branch files were fetched and reviewed again:
+
+- `agents/terminal/agentic_loop/investigator/investigation_interpretation.py`
+- `agents/terminal/prompts/investigation_agent_prompt.py`
+- `agents/terminal/agentic_loop/investigator/investigation_agent.py`
+- `agents/terminal/agentic_loop/investigator/tests/test_investigation_interpretation.py`
+
+The follow-up review confirms:
+
+- `InvestigationInterpretationOutcome.reason` is now a required string field.
+- The reason validator strips surrounding whitespace and rejects blank/whitespace-only values.
+- The existing conditional proposal validation remains intact: `UPDATE_PROPOSED` requires a proposal, while `NO_UPDATE` rejects one.
+- The dedicated prompt explicitly requires a concise reason for both outcomes and specifies the proposal/null relationship.
+- The Investigation Agent continues to serialize the complete focused input context into the prompt and requests the structured `InvestigationInterpretationOutcome` response model.
+- The tests now cover missing and blank reasons, provide reasons in valid outcome cases, and retain coverage for proposal requirements, input relationship validation, prompt context inclusion, unexpected LLM output, and LLM failure propagation.
+- The existing initialization operation remains separate, and `InvestigationUpdateProposal` remains the proposal payload type.
+
+The user reports that all tests pass after this correction. Tests have not been independently executed in this review environment.
+
+No remaining Group 2 mismatch was found against the agreed scope and Decisions 1–7. In particular, proposal source-event provenance validation and deterministic proposal application remain assigned to Group 3; they are not missing Group 2 responsibilities.
+
+**Group 2 review conclusion:** the required reason-field mismatch from Section 20.17 is resolved. The saved implementation now conforms to the agreed Group 2 scope. Group 2 is complete; proceed to Group 3 source inspection and implementation preparation.

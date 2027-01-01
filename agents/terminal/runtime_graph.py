@@ -32,6 +32,7 @@ from agents.terminal.agentic_loop.agentic_loop_nodes import (
     agentic_loop_capability_node,
     agentic_loop_critic_node,
     agentic_loop_decision_node,
+    agentic_loop_investigation_node,
     agentic_loop_terminal_node,
     agentic_loop_tool_analyzer_node,
     end_agentic_loop_critic_consultation_node,
@@ -55,7 +56,6 @@ from agents.terminal.state import (
     TerminalState,
 )
 
-
 # ==========================================================
 # Checkpointing
 # ==========================================================
@@ -66,6 +66,7 @@ checkpointer = MemorySaver()
 # ==========================================================
 # Graph-only routing helpers
 # ==========================================================
+
 
 def route_agentic_loop_decision(state: TerminalState) -> str:
     """Route a persisted loop decision without entering complex execution."""
@@ -87,15 +88,13 @@ def route_after_agentic_loop_consultation(state: TerminalState) -> str:
     """Dispatch the decision after closing any active critic consultation."""
     decision = state.get("agentic_loop_decision")
 
-    if (
-        decision is not None
-        and decision.action == AgenticLoopAction.CAPABILITY
-    ):
+    if decision is not None and decision.action == AgenticLoopAction.CAPABILITY:
         return "agentic_loop_capability"
 
     # FINISH, CLARIFICATION, COMPLEX_EXECUTION, and unexpected actions
     # all terminate this isolated run; complex execution is not connected yet.
     return "agentic_loop_terminal"
+
 
 def runtime_stage_mapping() -> dict:
     """
@@ -126,6 +125,7 @@ def runtime_stage_mapping() -> dict:
 # Runtime consistency validation
 # ==========================================================
 
+
 def validate_runtime_state(
     state: TerminalState,
 ) -> dict:
@@ -152,6 +152,7 @@ def validate_workspace_state(
     """
 
     from runtime.consistency import validate_workspace_invariance
+
     validate_workspace_invariance(state)
 
     return {}
@@ -297,6 +298,11 @@ builder.add_node(
 )
 
 builder.add_node(
+    "agentic_loop_investigation",
+    agentic_loop_investigation_node,
+)
+
+builder.add_node(
     "agentic_loop_critic",
     agentic_loop_critic_node,
 )
@@ -366,6 +372,11 @@ builder.add_edge(
 
 builder.add_edge(
     "agentic_loop_tool_analyzer",
+    "agentic_loop_investigation",
+)
+
+builder.add_edge(
+    "agentic_loop_investigation",
     "agentic_loop_decision",
 )
 
@@ -493,13 +504,13 @@ builder.add_edge(
 # Compile
 # ==========================================================
 
-runtime_graph = builder.compile()
+# runtime_graph = builder.compile()
 
 
 # ==========================================================
 # Optional checkpointed graph
 # ==========================================================
 
-# runtime_graph = builder.compile(
-#     checkpointer=checkpointer,
-# )
+runtime_graph = builder.compile(
+    checkpointer=checkpointer,
+)

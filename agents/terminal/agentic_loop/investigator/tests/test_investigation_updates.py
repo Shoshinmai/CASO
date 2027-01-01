@@ -344,6 +344,7 @@ def test_investigation_transition_is_applied_and_recorded():
 
     proposal = _proposal(
         add_questions=[],
+        source_event_ids=[event_id],
         investigation_transition=InvestigationTransitionProposal(
             target_status=InvestigationStatus.BLOCKED,
             rationale="The required external service is unavailable.",

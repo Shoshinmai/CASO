@@ -5,9 +5,15 @@ from pathlib import Path
 from agents.terminal.agentic_loop.agentic_loop_critic_models import (
     CriticConsultationState,
 )
+from agents.terminal.agentic_loop.agentic_loop_operations import (
+    DEFAULT_AGENTIC_LOOP_MODEL,
+)
 from agents.terminal.agentic_loop.events.event_models import InvestigationStartedEvent
 from agents.terminal.agentic_loop.events.event_publisher import (
     append_investigation_event,
+)
+from agents.terminal.agentic_loop.investigator.investigation_agent import (
+    handle_investigation_started,
 )
 from agents.terminal.state import TerminalState
 from agents.terminal.models import (
@@ -21,8 +27,7 @@ from agents.terminal.models import (
 from agents.terminal.runtime.models import RuntimeState
 
 
-# async def task_initializer_node(
-def task_initializer_node(
+async def task_initializer_node(
     state: TerminalState,
     config: RunnableConfig,
 ) -> dict:
@@ -80,6 +85,14 @@ def task_initializer_node(
         event=investigation_started_event,
     )
 
+    # Construct the authoritative Investigation aggregate.
+    # Initialization failure must propagate: the Main Agent must not
+    # start without a valid Investigation.
+    investigation = await handle_investigation_started(
+        investigation_started_event,
+        model=DEFAULT_AGENTIC_LOOP_MODEL,
+    )
+
     # Resolve workspace root - never use goal text as fallback
     workspace = _resolve_workspace_root(state)
 
@@ -111,6 +124,10 @@ def task_initializer_node(
         "agentic_loop_critic_active": False,
         "agentic_loop_critic_responses_received": 0,
         "agentic_loop_result": None,
+        # Authoritative Investigation state.
+        "agentic_loop_investigation": investigation,
+        "agentic_loop_investigation_ledger": [],
+        "agentic_loop_investigation_idempotency": {},
         # Investigation identity and event stream.
         "agentic_loop_investigation_id": investigation_id,
         "agentic_loop_investigation_events": investigation_events,

@@ -1,3 +1,4 @@
+
 from typing import Annotated, Any, Literal, Optional, TypedDict
 
 from langchain_core.messages import AnyMessage
@@ -10,8 +11,14 @@ from agents.terminal.agentic_loop.agentic_loop_models import (
     AgenticLoopDecision,
     AgenticLoopResult,
 )
-
 from agents.terminal.agentic_loop.events.event_models import InvestigationEvent
+from agents.terminal.agentic_loop.investigator.investigation_contracts import (
+    InvestigationIdempotencyRecord,
+    InvestigationLifecycleRecord,
+)
+from agents.terminal.agentic_loop.investigator.investigation_models import (
+    Investigation,
+)
 from agents.terminal.critics.integration import CriticRuntimeEvent
 from agents.terminal.critics.models import CriticOutput
 from agents.terminal.models import (
@@ -74,6 +81,21 @@ class TerminalState(TypedDict):
     agentic_loop_result: AgenticLoopResult | None
 
     # ==========================================================
+    # INVESTIGATION STATE
+    # ==========================================================
+
+    # One authoritative Investigation belongs to one Agentic Loop invocation.
+    agentic_loop_investigation: Investigation
+
+    # Accepted lifecycle transitions for this Investigation.
+    agentic_loop_investigation_ledger: list[InvestigationLifecycleRecord]
+
+    # Invocation-scoped registry of accepted proposals.
+    agentic_loop_investigation_idempotency: dict[
+        str, InvestigationIdempotencyRecord
+    ]
+
+    # ==========================================================
     # INVESTIGATION EVENT STATE
     # ==========================================================
 
@@ -86,7 +108,7 @@ class TerminalState(TypedDict):
     # Identity and sequence of the latest Main-Agent decision.
     agentic_loop_current_decision_id: str | None
     agentic_loop_current_decision_sequence: int
-    
+
     # ==========================================================
     # CAPABILITY ATTEMPT TRACKING
     # ==========================================================

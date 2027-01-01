@@ -3989,3 +3989,71 @@ The user reports that all tests pass after this correction. Tests have not been 
 No remaining Group 2 mismatch was found against the agreed scope and Decisions 1–7. In particular, proposal source-event provenance validation and deterministic proposal application remain assigned to Group 3; they are not missing Group 2 responsibilities.
 
 **Group 2 review conclusion:** the required reason-field mismatch from Section 20.17 is resolved. The saved implementation now conforms to the agreed Group 2 scope. Group 2 is complete; proceed to Group 3 source inspection and implementation preparation.
+
+
+### 20.19 Group 3 source inspection — Runtime integration preparation
+
+**Status: SOURCE INSPECTION COMPLETE; IMPLEMENTATION NOT STARTED; NO SOURCE OR TEST FILES CHANGED.**
+
+The Group 3 preparation review fetched the current saved source from the target branch. The inspection covered the active LangGraph wiring, TerminalState, task initialization, Main-Agent decision/capability/Tool Analyzer nodes, event contracts and publisher, Investigation interpretation contracts and operation, deterministic update application and result contracts, and the existing EvidenceStore protocol and workspace-backed implementation.
+
+#### 20.19.1 Confirmed existing implementation
+
+The following required foundations already exist and should be reused:
+
+- `TerminalState` owns the authoritative Investigation aggregate, lifecycle ledger, idempotency registry, invocation event log, and current Main-Agent decision identity.
+- `task_initializer_node` is asynchronous, constructs the initial Investigation through `handle_investigation_started()`, publishes the `INVESTIGATION_STARTED` event, and initializes the ledger and idempotency registry as empty collections.
+- `agentic_loop_decision_node` publishes an `AgentDecisionRecordedEvent` and records its explicit `decision_id` in state.
+- `agentic_loop_capability_node` uses that decision identity when publishing a capability-attempt start event and retains pending decision/attempt metadata for analysis.
+- `agentic_loop_tool_analyzer_node` publishes a `CapabilityAttemptAnalyzedEvent` only for a real attempt (the pending attempt ID is present). The analyzed event contains the explicit `decision_id`, `attempt_id`, optional `evidence_id`, and observation data. Pre-execution blocks do not produce analyzed-attempt events.
+- `InvestigationInterpretationInput` already accepts the current Investigation, one analyzed event, an optional related decision event, and Evidence context. Its validators enforce Investigation identity and decision correlation.
+- `interpret_investigation_event()` already calls the Investigation Agent with the dedicated prompt and structured `InvestigationInterpretationOutcome`.
+- `apply_investigation_update()` is asynchronous, accepts a source-event validator and the existing `EvidenceStore`, performs deterministic validation, and returns an immutable accepted result. It writes the caller-owned idempotency registry only after all candidate and result contracts pass.
+- `get_workspace_evidence_store(workspace_root)` is the existing factory used by capability execution to retain Evidence. The resulting store implements the existing asynchronous `EvidenceStore.get(thread_id, evidence_id)` contract. No new Evidence repository or dependency container is required.
+
+#### 20.19.2 Confirmed integration gaps
+
+1. **No pending analyzed-event identity exists yet.** The Tool Analyzer appends the analyzed event to the event log but does not publish its `event_id` as pending state. Add one optional `agentic_loop_pending_analyzed_event_id` field. Set it to the newly appended event's ID only when a new `CapabilityAttemptAnalyzedEvent` is emitted; otherwise return it as `None` when the analyzer processes a pending result without an analyzed event.
+
+2. **No Investigation node is registered.** The active graph currently routes `agentic_loop_tool_analyzer` directly to `agentic_loop_decision`. Register a dedicated Investigation node and route Tool Analyzer → Investigation → Main-Agent Decision. The existing critic and terminal routing should remain unchanged.
+
+3. **No Group 3 source-event validator is wired.** The deterministic application boundary already accepts an asynchronous validator. Group 3 should supply a small invocation-scoped validator that confirms every proposed source event ID exists in the current event log and belongs to the same Investigation. The validator must not silently accept unknown IDs. Proposal provenance remains the LLM proposal's directly supporting event references; the related decision event is interpretation context and is not automatically added to provenance.
+
+4. **Evidence resolution belongs at the node boundary.** For the analyzed event's optional `evidence_id`, resolve the record using `get_workspace_evidence_store(state["workspace"])` and the Investigation's `thread_id`. If the event has no Evidence ID, provide empty Evidence context. If an Evidence ID is present but lookup fails or returns no matching record, treat that as an interpretation/application integration failure under Decision 10; do not fabricate Evidence content. The deterministic application boundary independently validates every Evidence ID referenced by an accepted proposal.
+
+5. **The application result needs careful replay handling.** `apply_investigation_update()` returns the original accepted snapshot on an idempotent replay. That snapshot may predate later accepted Investigation changes. Therefore, when `was_replayed` is true, the node must not replace the current aggregate or ledger with the replay snapshot and must not append duplicate lifecycle entries. Preserve the latest state-owned aggregate and ledger. For a newly accepted result, publish the returned aggregate, append its ledger entries, and publish its idempotency record together in one node-state update.
+
+6. **Failure preservation is not implemented in a node yet.** The existing Tool Analyzer and decision node do not implement the agreed Investigation interpretation/application failure boundary. The new node must catch post-initialization failures, preserve the existing aggregate/ledger/idempotency registry, record a bounded runtime observation/error, and return control to the Main-Agent Decision node. It must not catch or mask failures from initial Investigation construction, which remain fatal under Decision 11.
+
+7. **Pending-event consumption must be explicit.** The Investigation node must clear the pending analyzed-event ID after handling, including NO_UPDATE and handled failure paths. It should resolve only the event matching that ID, not scan and reinterpret historical analyzed events.
+
+#### 20.19.3 Confirmed source paths and dependency points
+
+The current implementation points relevant to Group 3 are:
+
+- `agents/terminal/state.py` — typed runtime state fields.
+- `agents/terminal/nodes/task_initializer.py` — per-invocation state initialization.
+- `agents/terminal/agentic_loop/agentic_loop_nodes.py` — Tool Analyzer and the location for the new Investigation node.
+- `agents/terminal/runtime_graph.py` — node registration and active graph edges.
+- `agents/terminal/agentic_loop/events/event_models.py` and `events/event_publisher.py` — event identity, relationships, and append validation.
+- `agents/terminal/agentic_loop/investigator/investigation_interpretation.py` and `investigation_agent.py` — focused input and interpretation operation.
+- `agents/terminal/agentic_loop/investigator/investigation_updates.py` and `investigation_contracts.py` — deterministic application and immutable result/replay contracts.
+- `agents/terminal/evidence/store.py` and `evidence/sqlite_store.py` — existing Evidence lookup contract and implementation.
+- `agents/terminal/agentic_loop/agentic_loop_operations.py` — capability execution already retains Evidence using the workspace EvidenceStore factory.
+
+The workspace root is resolved and stored in TerminalState by the existing initializer. Capability execution already uses the same workspace-scoped EvidenceStore factory, so the Investigation node can resolve the same Evidence using the existing thread ID and workspace. The current EvidenceStore is workspace-backed, while its `get` operation is thread-scoped.
+
+#### 20.19.4 Minimal Group 3 patch sequence confirmed
+
+The inspection supports the existing Group 3 scope and patch order, with no need for a new service/container or Evidence abstraction:
+
+- **Patch 3.1:** Add the pending analyzed-event ID to TerminalState and initializer defaults; publish the new event ID from the Tool Analyzer only when it appends a new analyzed event.
+- **Patch 3.2:** Add the dedicated Investigation node. Resolve the pending event and optional decision by explicit IDs, resolve optional Evidence through the existing store, build the existing interpretation input, and call the existing interpretation operation.
+- **Patch 3.3:** Add the invocation-event source validator and deterministic application call. Handle NO_UPDATE, newly accepted updates, idempotent replay, and post-initialization failures while preserving state as specified above.
+- **Patch 3.4:** Register the node and update the active graph edge to Tool Analyzer → Investigation → Main-Agent Decision without changing critic or terminal routing.
+- **Patch 3.5:** Add focused tests for node behavior and graph routing, including event trigger identity, decision correlation, Evidence lookup, accepted/no-update/rejected/replayed outcomes, failure preservation, and pending-event clearing.
+
+Before each patch, fetch the exact current file contents and relevant tests again. Source and test patches remain manual for the user to apply; after application, review the saved branch files before proceeding. Testing remains deferred until the agreed Group 3 verification step.
+
+**Group 3 inspection conclusion:** The required contracts and persistence mechanisms are already present. The main missing pieces are the pending event trigger, the dedicated graph node, its deterministic wiring, and failure/replay-safe state publication. Proceed with Patch 3.1 only; do not expand scope beyond the agreed Group 3 requirements.
+

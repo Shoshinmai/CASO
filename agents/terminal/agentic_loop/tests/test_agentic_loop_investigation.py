@@ -520,7 +520,7 @@ async def test_accepted_investigation_update_reaches_next_decision_context(
         fake_decide_next_action,
     )
 
-    next_state["task"]["goal"] = "Investigate database connectivity."
+    next_state["goal"] = "Investigate database connectivity."
 
     await agentic_loop_nodes.agentic_loop_decision_node(next_state)
 

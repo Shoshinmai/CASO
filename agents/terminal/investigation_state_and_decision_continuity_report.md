@@ -4057,3 +4057,80 @@ Before each patch, fetch the exact current file contents and relevant tests agai
 
 **Group 3 inspection conclusion:** The required contracts and persistence mechanisms are already present. The main missing pieces are the pending event trigger, the dedicated graph node, its deterministic wiring, and failure/replay-safe state publication. Proceed with Patch 3.1 only; do not expand scope beyond the agreed Group 3 requirements.
 
+---
+
+## 20.20 Group 3 completion and Group 4 context-boundary review
+
+### A. Group 3 verification
+
+**Status: GROUP 3 IMPLEMENTED; SAVED SOURCE REVIEWED; USER-REPORTED FOCUSED TESTS PASS.**
+
+The user reports that the focused Group 3 test file now passes all seven tests after correcting the invalid-source-reference test assertion to check the stable wrapped validation error exposed by the update application boundary.
+
+Group 3 is therefore treated as complete under the agreed verification process. This is a user-reported test result; no independent test execution is claimed here.
+
+### B. Group 4 scope clarification — remove TaskPlan-oriented context
+
+Before implementing the Investigation context projection, the existing Main-Agent context builder must be decoupled from TaskPlan-oriented memory.
+
+The current `agents/terminal/agentic_loop/agentic_loop_context.py` builder includes:
+- Active Task Memory, formatted from `state["active_memory"]`.
+- Current Task Plan, formatted from `state["task_plan"]`.
+- Recent Execution History, formatted from `state["execution_memory"]`.
+
+These are not part of the agreed Agentic Loop memory architecture. The Agentic Loop has its own Investigation state, event stream, observations, tool-result records, and recent-action summaries. Therefore:
+
+1. Remove the Active Task Memory section and its formatter dependency from the Agentic Loop decision context.
+2. Remove the Current Task Plan section and its formatter dependency from the Agentic Loop decision context.
+3. Do not replace either section with another TaskPlan-derived representation.
+4. Keep the change scoped to the Agentic Loop context builder and its tests; do not remove shared state fields or alter the broader TaskPlan workflow as part of this patch.
+
+### C. Execution-history source inspection
+
+The existing Recent Execution History section reads `state["execution_memory"]` and formats `ExecutionMemory.attempts` through `format_execution_summary()`.
+
+The current source path explains why this section has appeared empty in runtime prompts:
+
+- `task_initializer_node` initializes `execution_memory` with a new, empty `ExecutionMemory()`.
+- The active Agentic Loop capability node calls `execute_selected_capability()` and publishes the returned observation, tool-result record, recent-action summary, and updated `active_memory`.
+- That capability node does not publish an updated `execution_memory` or append an execution attempt to `ExecutionMemory.attempts`.
+- `format_execution_summary()` returns “No execution history available.” whenever `execution_memory.attempts` is empty.
+- The `execution_memory_finalize_node` and related legacy execution-memory nodes are registered in `runtime_graph.py`, but the graph source labels these legacy execution nodes as intentionally not part of the active execution path.
+
+**Finding:** the existing `execution_memory` field is not a useful source of execution history for the active isolated Agentic Loop path. Its empty prompt section is consistent with the current implementation; this is not merely a formatting defect.
+
+The active loop already maintains separate runtime records:
+- `agentic_loop_recent_actions` for concise action summaries;
+- `agentic_loop_observations` for analyzed and runtime observations;
+- `agentic_loop_tool_results` for structured capability-result metadata;
+- Investigation events for decision and capability-attempt correlation.
+
+These are the current Agentic Loop-owned sources. The existing TaskPlan `ExecutionMemory` must not be treated as if it were populated by this loop.
+
+**Group 4 decision:** remove the existing Recent Execution History section from the Main-Agent context builder rather than presenting an always-empty TaskPlan execution-memory projection. Do not add a replacement attempt-history section in this patch. The Main Agent already receives recent action summaries and observations; Investigation context will add the structured objective/question/finding progress. Any future need for a richer attempt-history projection must be justified by a concrete gap in those existing Agentic Loop-owned records and handled as a separately agreed change.
+
+### D. Revised Group 4 implementation order
+
+**Patch 4.1 — Decouple and extend Main-Agent context**
+
+Modify `agents/terminal/agentic_loop/agentic_loop_context.py` and focused tests to:
+1. Remove Active Task Memory from the context projection.
+2. Remove Current Task Plan from the context projection.
+3. Remove Recent Execution History from the context projection because the active Agentic Loop does not populate `ExecutionMemory.attempts`.
+4. Add a bounded deterministic Investigation projection containing objective, status, revision, Question content/status, Finding content/status, and relevant Finding-to-Question / Finding-to-Finding relationships.
+5. Keep existing workspace, recent-action, runtime-situation, capability, and observation context behavior unless a test demonstrates a direct conflict.
+6. Never expose the complete lifecycle ledger or idempotency registry.
+
+The projection must be bounded by explicit small constants for the number of Questions and Findings and for rendered text lengths. It must handle missing or invalid optional Investigation state without serializing the full state or introducing fallback domain facts.
+
+**Patch 4.2 — Integration verification**
+
+Verify that:
+- An accepted Investigation update is visible to the next Main-Agent decision context.
+- NO_UPDATE leaves the Investigation projection unchanged.
+- Investigation interpretation/application failure preserves the accepted Investigation projection and allows the next decision.
+- TaskPlan, ActiveTaskMemory, and ExecutionMemory content is not included in the Main-Agent context.
+- Lifecycle ledger and idempotency registry contents are not exposed.
+- The capability-result → Tool Analyzer → Investigation → Main-Agent Decision cycle behaves as agreed.
+
+No source or test files were changed by this report amendment. The implementation remains limited to the existing invocation-scoped LangGraph Agentic Loop.

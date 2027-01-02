@@ -1,4 +1,3 @@
-
 from uuid import uuid4
 from types import SimpleNamespace
 
@@ -62,9 +61,7 @@ def _investigation():
         thread_id="thread-123",
         objective="Investigate database connectivity.",
         questions=[
-            InvestigationQuestion(
-                content="Why is database connectivity failing?"
-            )
+            InvestigationQuestion(content="Why is database connectivity failing?")
         ],
     )
 
@@ -74,9 +71,7 @@ def _proposal(source_event_id, **overrides):
         "proposal_id": _uuid(),
         "expected_revision": 0,
         "source_event_ids": [source_event_id],
-        "add_questions": [
-            "Which database host is configured?"
-        ],
+        "add_questions": ["Which database host is configured?"],
     }
     payload.update(overrides)
     return InvestigationUpdateProposal(**payload)
@@ -127,17 +122,21 @@ def _state(*, evidence_id=None):
         analyzed_event,
     )
 
-    return {
-        "task": {"thread_id": "thread-123"},
-        "workspace": "/tmp",
-        "agentic_loop_investigation": investigation,
-        "agentic_loop_investigation_id": investigation_id,
-        "agentic_loop_investigation_events": events,
-        "agentic_loop_investigation_ledger": [],
-        "agentic_loop_investigation_idempotency": {},
-        "agentic_loop_pending_analyzed_event_id": analyzed_event.event_id,
-        "agentic_loop_observations": [],
-    }, decision_event, analyzed_event
+    return (
+        {
+            "task": {"thread_id": "thread-123"},
+            "workspace": "/tmp",
+            "agentic_loop_investigation": investigation,
+            "agentic_loop_investigation_id": investigation_id,
+            "agentic_loop_investigation_events": events,
+            "agentic_loop_investigation_ledger": [],
+            "agentic_loop_investigation_idempotency": {},
+            "agentic_loop_pending_analyzed_event_id": analyzed_event.event_id,
+            "agentic_loop_observations": [],
+        },
+        decision_event,
+        analyzed_event,
+    )
 
 
 @pytest.mark.asyncio
@@ -157,9 +156,7 @@ async def test_no_pending_event_does_not_interpret(monkeypatch):
     state, _, _ = _state()
     state["agentic_loop_pending_analyzed_event_id"] = None
 
-    result = await agentic_loop_nodes.agentic_loop_investigation_node(
-        state
-    )
+    result = await agentic_loop_nodes.agentic_loop_investigation_node(state)
 
     assert result == {}
     assert called == []
@@ -174,9 +171,11 @@ async def test_accepted_update_resolves_decision_and_optional_evidence(
         evidence_id=evidence_id,
         content="Database host is db.internal.",
     )
-    store = FakeEvidenceStore({
-        ("thread-123", evidence_id): evidence,
-    })
+    store = FakeEvidenceStore(
+        {
+            ("thread-123", evidence_id): evidence,
+        }
+    )
 
     monkeypatch.setattr(
         agentic_loop_nodes,
@@ -184,9 +183,7 @@ async def test_accepted_update_resolves_decision_and_optional_evidence(
         lambda workspace: store,
     )
 
-    state, decision_event, analyzed_event = _state(
-        evidence_id=evidence_id
-    )
+    state, decision_event, analyzed_event = _state(evidence_id=evidence_id)
     proposal = _proposal(analyzed_event.event_id)
 
     captured = {}
@@ -207,18 +204,14 @@ async def test_accepted_update_resolves_decision_and_optional_evidence(
         fake_interpret,
     )
 
-    result = await agentic_loop_nodes.agentic_loop_investigation_node(
-        state
-    )
+    result = await agentic_loop_nodes.agentic_loop_investigation_node(state)
 
     context = captured["context"]
 
     assert context.analyzed_event.event_id == analyzed_event.event_id
     assert context.decision_event.event_id == decision_event.event_id
     assert context.evidence_context == [
-        f"Evidence ID: {evidence_id}\n"
-        "Content:\n"
-        "Database host is db.internal."
+        f"Evidence ID: {evidence_id}\n" "Content:\n" "Database host is db.internal."
     ]
 
     assert store.calls == [("thread-123", evidence_id)]
@@ -228,9 +221,7 @@ async def test_accepted_update_resolves_decision_and_optional_evidence(
     assert updated.revision == 1
     assert len(updated.questions) == 2
     assert len(result["agentic_loop_investigation_ledger"]) == 1
-    assert proposal.proposal_id in (
-        result["agentic_loop_investigation_idempotency"]
-    )
+    assert proposal.proposal_id in (result["agentic_loop_investigation_idempotency"])
     assert result["agentic_loop_pending_analyzed_event_id"] is None
 
 
@@ -264,13 +255,9 @@ async def test_no_update_preserves_investigation_state(monkeypatch):
         fake_interpret,
     )
 
-    result = await agentic_loop_nodes.agentic_loop_investigation_node(
-        state
-    )
+    result = await agentic_loop_nodes.agentic_loop_investigation_node(state)
 
-    assert result == {
-        "agentic_loop_pending_analyzed_event_id": None
-    }
+    assert result == {"agentic_loop_pending_analyzed_event_id": None}
     assert state["agentic_loop_investigation"] is original_investigation
     assert state["agentic_loop_investigation_ledger"] is original_ledger
     assert state["agentic_loop_investigation_idempotency"] is original_registry
@@ -282,9 +269,7 @@ async def test_invalid_source_event_reference_preserves_state(monkeypatch):
 
     original_investigation = state["agentic_loop_investigation"]
     original_ledger = list(state["agentic_loop_investigation_ledger"])
-    original_registry = dict(
-        state["agentic_loop_investigation_idempotency"]
-    )
+    original_registry = dict(state["agentic_loop_investigation_idempotency"])
 
     monkeypatch.setattr(
         agentic_loop_nodes,
@@ -307,13 +292,9 @@ async def test_invalid_source_event_reference_preserves_state(monkeypatch):
         fake_interpret,
     )
 
-    result = await agentic_loop_nodes.agentic_loop_investigation_node(
-        state
-    )
+    result = await agentic_loop_nodes.agentic_loop_investigation_node(state)
 
-    assert result["agentic_loop_investigation"] if (
-        "agentic_loop_investigation" in result
-    ) else original_investigation
+    assert "agentic_loop_investigation" not in result
 
     assert state["agentic_loop_investigation"] is original_investigation
     assert result.get("agentic_loop_investigation_ledger") is None
@@ -322,9 +303,7 @@ async def test_invalid_source_event_reference_preserves_state(monkeypatch):
 
     observations = result["agentic_loop_observations"]
     assert observations[-1].source_name == "investigation_agent"
-    assert "outside the current invocation event log" in (
-        observations[-1].content
-    )
+    assert "Source-event reference validation failed." in (observations[-1].content)
 
     assert original_ledger == state["agentic_loop_investigation_ledger"]
     assert original_registry == state["agentic_loop_investigation_idempotency"]
@@ -355,15 +334,11 @@ async def test_missing_referenced_evidence_preserves_state(monkeypatch):
         fake_interpret,
     )
 
-    result = await agentic_loop_nodes.agentic_loop_investigation_node(
-        state
-    )
+    result = await agentic_loop_nodes.agentic_loop_investigation_node(state)
 
     assert state["agentic_loop_investigation"] is original_investigation
     assert result["agentic_loop_pending_analyzed_event_id"] is None
-    assert "could not be resolved" in (
-        result["agentic_loop_observations"][-1].content
-    )
+    assert "could not be resolved" in (result["agentic_loop_observations"][-1].content)
 
 
 @pytest.mark.asyncio
@@ -398,9 +373,7 @@ async def test_idempotent_replay_preserves_newer_aggregate_and_ledger(
         add_questions=["Which port is configured?"],
     )
 
-    registry = {
-        proposal.proposal_id: first_result.idempotency_record
-    }
+    registry = {proposal.proposal_id: first_result.idempotency_record}
 
     second_result = await apply_investigation_update(
         investigation=first_result.investigation,
@@ -444,13 +417,9 @@ async def test_idempotent_replay_preserves_newer_aggregate_and_ledger(
         fake_interpret,
     )
 
-    result = await agentic_loop_nodes.agentic_loop_investigation_node(
-        state
-    )
+    result = await agentic_loop_nodes.agentic_loop_investigation_node(state)
 
-    assert result == {
-        "agentic_loop_pending_analyzed_event_id": None
-    }
+    assert result == {"agentic_loop_pending_analyzed_event_id": None}
 
     assert state["agentic_loop_investigation"] is original_aggregate
     assert state["agentic_loop_investigation"].revision == 2
@@ -459,10 +428,7 @@ async def test_idempotent_replay_preserves_newer_aggregate_and_ledger(
 
 
 def test_runtime_graph_routes_through_investigation_node():
-    edges = {
-        (edge.source, edge.target)
-        for edge in runtime_graph.get_graph().edges
-    }
+    edges = {(edge.source, edge.target) for edge in runtime_graph.get_graph().edges}
 
     assert (
         "agentic_loop_tool_analyzer",

@@ -7,9 +7,16 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from agents.terminal.tools import TOOLS
-from agents.terminal.utils.memory_formatter import format_active_memory, format_execution_summary, format_task_plan
-from agents.terminal.utils.tool_prompt_builder import get_capability_metadata, get_capability_schema
+from agents.terminal.utils.tool_prompt_builder import (
+    get_capability_metadata,
+    get_capability_schema,
+)
 
+# Investigation context limits.
+MAX_INVESTIGATION_QUESTIONS = 6
+MAX_INVESTIGATION_FINDINGS = 6
+MAX_INVESTIGATION_TEXT_LENGTH = 500
+MAX_RELATIONSHIP_IDS = 6
 
 class AgenticLoopContext(BaseModel):
     """Context for one agentic-loop decision."""
@@ -83,7 +90,7 @@ def _resolve_goal(
 
 
 def _build_loop_context(state: Mapping[str, Any]) -> str:
-    """Format selected state fields without serializing the entire state."""
+    """Format Agentic Loop-owned state without serializing the entire state."""
     sections: list[str] = []
 
     workspace = state.get("workspace")
@@ -108,46 +115,15 @@ def _build_loop_context(state: Mapping[str, Any]) -> str:
             ]
         )
 
-    active_memory = state.get("active_memory")
-    if active_memory is None:
-        memory_text = "No active task memory available."
-    else:
-        try:
-            memory_text = format_active_memory(active_memory)
-        except (AttributeError, TypeError, ValueError):
-            memory_text = "Active memory could not be formatted."
+    investigation = state.get("agentic_loop_investigation")
+    investigation_text = _format_investigation(investigation)
 
-    sections.extend(["", "## Active Task Memory", memory_text])
-
-    task_plan = state.get("task_plan")
-    if task_plan is None:
-        plan_text = "No task plan exists."
-    else:
-        try:
-            plan_text = format_task_plan(task_plan)
-        except (AttributeError, TypeError, ValueError):
-            plan_text = "The current task plan could not be formatted."
-
-    sections.extend(["", "## Current Task Plan", plan_text])
-
-    execution_memory = state.get("execution_memory")
-    if execution_memory is None:
-        execution_text = "No execution history available."
-    else:
-        try:
-            execution_text = format_execution_summary(execution_memory)
-        except (AttributeError, TypeError, ValueError):
-            execution_text = "Execution history could not be formatted."
-
-    sections.extend(["", "## Recent Execution History", execution_text])
-
-    plan_outcome = state.get("plan_execution_outcome")
-    if plan_outcome is not None:
+    if investigation_text is not None:
         sections.extend(
             [
                 "",
-                "## Latest Plan Execution Outcome",
-                _format_plan_outcome(plan_outcome),
+                "## Investigation",
+                investigation_text,
             ]
         )
 
@@ -175,26 +151,126 @@ def _build_loop_context(state: Mapping[str, Any]) -> str:
     return context
 
 
-def _format_plan_outcome(outcome: Any) -> str:
-    """Expose selected outcome fields rather than a raw object dump."""
-    lines: list[str] = []
+def _format_investigation(investigation: Any) -> str | None:
+    """Render a bounded projection of the current Investigation aggregate.
 
-    condition = getattr(outcome, "condition", None)
-    if condition is not None:
-        lines.append(f"Condition: {getattr(condition, 'value', condition)}")
+    The lifecycle ledger and idempotency registry are deliberately excluded.
+    Invalid or absent optional state produces no Investigation section.
+    """
+    if investigation is None:
+        return None
 
-    for field_name, label in (
-        ("completed_task_ids", "Completed task IDs"),
-        ("failed_task_ids", "Failed task IDs"),
-        ("blocked_task_ids", "Blocked task IDs"),
-        ("cancelled_task_ids", "Cancelled task IDs"),
+    try:
+        objective = _bounded_text(investigation.objective)
+        status = _enum_value(investigation.status)
+        revision = investigation.revision
+        questions = investigation.questions
+        findings = investigation.findings
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+    if (
+        objective is None
+        or status is None
+        or not isinstance(revision, int)
+        or revision < 0
+        or not isinstance(questions, (list, tuple))
+        or not isinstance(findings, (list, tuple))
     ):
-        values = getattr(outcome, field_name, None)
-        if values is not None:
-            rendered = ", ".join(str(value) for value in values) or "None"
-            lines.append(f"{label}: {rendered}")
+        return None
 
-    return "\n".join(lines) or "No structured outcome details available."
+    sections = [
+        f"Objective: {objective}",
+        f"Status: {status}",
+        f"Revision: {revision}",
+    ]
+
+    if questions:
+        sections.append("")
+        sections.append("Questions:")
+
+        for question in questions[:MAX_INVESTIGATION_QUESTIONS]:
+            content = _bounded_text(getattr(question, "content", None))
+            question_status = _enum_value(getattr(question, "status", None))
+
+            if content is None or question_status is None:
+                continue
+
+            sections.append(f"- [{question_status}] {content}")
+
+        omitted = len(questions) - MAX_INVESTIGATION_QUESTIONS
+        if omitted > 0:
+            sections.append(f"- {omitted} additional question(s) omitted.")
+
+    if findings:
+        sections.append("")
+        sections.append("Findings:")
+
+        for finding in findings[:MAX_INVESTIGATION_FINDINGS]:
+            content = _bounded_text(getattr(finding, "content", None))
+            finding_status = _enum_value(getattr(finding, "status", None))
+
+            if content is None or finding_status is None:
+                continue
+
+            sections.append(f"- [{finding_status}] {content}")
+
+            question_ids = _bounded_ids(getattr(finding, "question_ids", None))
+            related_finding_ids = _bounded_ids(
+                getattr(finding, "related_finding_ids", None)
+            )
+
+            if question_ids:
+                sections.append(f"  Related question IDs: {', '.join(question_ids)}")
+
+            if related_finding_ids:
+                sections.append(
+                    "  Related finding IDs: " f"{', '.join(related_finding_ids)}"
+                )
+
+        omitted = len(findings) - MAX_INVESTIGATION_FINDINGS
+        if omitted > 0:
+            sections.append(f"- {omitted} additional finding(s) omitted.")
+
+    return "\n".join(sections)
+
+
+def _bounded_text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+
+    rendered = value.strip()
+    if not rendered:
+        return None
+
+    if len(rendered) > MAX_INVESTIGATION_TEXT_LENGTH:
+        rendered = rendered[:MAX_INVESTIGATION_TEXT_LENGTH].rstrip() + "..."
+
+    return rendered
+
+
+def _enum_value(value: Any) -> str | None:
+    if value is None:
+        return None
+
+    rendered = getattr(value, "value", value)
+    if not isinstance(rendered, str) or not rendered.strip():
+        return None
+
+    return rendered.strip()
+
+
+def _bounded_ids(value: Any) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+
+    result: list[str] = []
+
+    for item in value[:MAX_RELATIONSHIP_IDS]:
+        if isinstance(item, str) and item.strip():
+            result.append(item.strip())
+
+    return result
 
 
 def _build_capabilities(capabilities: Sequence[Any]) -> str:
@@ -236,16 +312,11 @@ def _build_capabilities(capabilities: Sequence[Any]) -> str:
     if not entries:
         return "No capabilities are available."
 
-    rendered_entries: list[str] = []
-
-    for entry in entries:
-        rendered_entries.append(entry)
-
-    return "\n\n".join(rendered_entries)
+    return "\n\n".join(entries)
 
 
 def _build_observations(observations: Sequence[str]) -> str:
-    """Render all observations in chronological order."""
+    """Render observations in chronological order."""
     if not observations:
         return "No previous action observations."
 
@@ -256,7 +327,6 @@ def _build_observations(observations: Sequence[str]) -> str:
             observation if isinstance(observation, str) else str(observation)
         ).strip()
         line = f"{index}. {rendered or '(empty observation)'}"
-
         selected.append(line)
 
     return "\n".join(selected) or "No previous action observations."

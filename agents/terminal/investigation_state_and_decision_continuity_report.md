@@ -4218,19 +4218,13 @@ The node-to-node handoff test is useful and verifies the accepted Investigation 
 
 This is a **test-coverage gap**, not evidence of a production runtime defect. No production architecture or runtime code change is justified by this finding.
 
-### C. Remaining verification action
+### C. Compiled-graph integration test proposal — declined/deferred
 
-Before closing the original Group 4 acceptance criteria, add the smallest focused integration test that exercises the existing compiled LangGraph path and verifies the complete cycle. Keep external/model operations deterministic through test doubles or monkeypatching; do not introduce a second graph, standalone runner, alternate execution path, or production abstraction solely for the test.
+The proposed additional compiled-`runtime_graph` integration test is **not an active implementation requirement**. The user declined adding this test as a separate work item and will perform the manual end-to-end run instead.
 
-The test should establish only the agreed path:
-1. A capability result reaches the Tool Analyzer through the compiled graph.
-2. The Tool Analyzer publishes the analyzed event and pending-event identity.
-3. The Investigation node processes that event and applies an accepted Investigation update.
-4. The subsequent Main-Agent decision receives the updated Investigation projection.
+Keep the existing node-level and node-to-node handoff tests as the current automated coverage. Do not create a second graph, standalone runner, alternate execution path, or production abstraction for test purposes. The manual end-to-end run is the remaining practical verification for the complete capability-result → Tool Analyzer → Investigation → Main-Agent Decision cycle.
 
-Existing tests remain responsible for the already-covered NO_UPDATE, failure-preservation, Evidence-resolution, idempotency, and routing contracts; do not duplicate those cases in the new integration test unless the compiled-graph setup makes a specific assertion necessary.
-
-**Status:** Group 4's implementation and focused node/context tests remain complete as recorded in Section 20.21. The broader end-to-end verification item in Section 20.15 remains open pending this one compiled-graph integration test. No tests were run during this review, and no source or test files were changed.
+**Status:** Group 4's implementation and focused node/context tests remain complete as recorded in Section 20.21. The compiled-graph test proposal is declined/deferred, not an outstanding code task. No tests were run during the parsing investigation, and no source or test files were changed.
 
 
 ---

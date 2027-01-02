@@ -3899,7 +3899,7 @@ Verification:
 4. Run the focused tests for that group before starting the next group. Do not mark a group complete based only on source review.
 5. Keep the implementation within the agreed invocation-scoped LangGraph design. Do not add durable checkpoint recovery, cross-process idempotency, automatic retry scheduling, a new Evidence repository, or speculative orchestration.
 
-**Status: Implementation order — AGREED.** Groups 1 and 2 have since been applied and reviewed against the saved branch files; see Sections 20.16–20.18. Groups 3–4 remain pending.
+**Status: Implementation order — AGREED; ALL FOUR GROUPS IMPLEMENTED.** Groups 1–4 have since been applied and reviewed against the saved branch files; see Sections 20.16–20.21. Group 4's accepted-update handoff and focused context tests are complete, but the full compiled-LangGraph capability-result → Tool Analyzer → Investigation → Main-Agent Decision cycle has not yet been demonstrated by the tests reviewed in Section 20.22.
 
 ### 20.16 Group 1 implementation review — TerminalState and initial Investigation construction
 
@@ -4191,3 +4191,43 @@ The user reports that both focused test files pass:
 The tests were not independently executed in this review environment. This report records the user's test result and does not claim independent execution.
 
 **Group 4 conclusion:** the agreed context-boundary and accepted-update handoff requirements are implemented and the user reports the focused tests pass. Group 4 is complete. Do not expand this scope with a new execution-history mechanism, TaskPlan-derived context, or additional speculative memory projection. The next work should follow the separately agreed implementation order; Group 4 does not authorize reopening the broader runtime architecture.
+
+
+## 20.22 Final Group 4 integration-coverage review
+
+### A. Source and test files reviewed
+
+The following saved branch files were inspected for the final Group 4 coverage check:
+
+- `agents/terminal/agentic_loop/tests/test_agentic_loop_investigation.py`
+- `agents/terminal/agentic_loop/tests/test_agentic_loop_context.py`
+- `agents/terminal/runtime_graph.py`
+
+The reviewed investigation test file contains:
+- Investigation-node behavior tests for no pending event, accepted update, NO_UPDATE, invalid source-event reference, missing referenced Evidence, and idempotent replay;
+- A graph-edge test confirming Tool Analyzer → Investigation → Main-Agent Decision, while preserving critic and terminal edges;
+- A node-to-node handoff test that invokes the Investigation node, manually merges its returned state update into a dictionary, then invokes the Main-Agent decision node and inspects the projected context.
+
+The context test file covers the bounded Investigation projection and exclusion of TaskPlan-oriented and internal lifecycle bookkeeping fields.
+
+### B. Coverage conclusion
+
+**The reviewed tests do not execute the complete capability-result → Tool Analyzer → Investigation → Main-Agent Decision sequence through the compiled `runtime_graph`.**
+
+The node-to-node handoff test is useful and verifies the accepted Investigation state is visible to the next decision. However, its state merge is simulated by the test, and it begins with a preconstructed analyzed event and pending-event identity. The graph-edge test verifies topology only. Neither test proves that a capability result is published by the real graph path, analyzed by the Tool Analyzer, interpreted/applied by the Investigation node, and then consumed by the next Main-Agent decision in one compiled-graph invocation.
+
+This is a **test-coverage gap**, not evidence of a production runtime defect. No production architecture or runtime code change is justified by this finding.
+
+### C. Remaining verification action
+
+Before closing the original Group 4 acceptance criteria, add the smallest focused integration test that exercises the existing compiled LangGraph path and verifies the complete cycle. Keep external/model operations deterministic through test doubles or monkeypatching; do not introduce a second graph, standalone runner, alternate execution path, or production abstraction solely for the test.
+
+The test should establish only the agreed path:
+1. A capability result reaches the Tool Analyzer through the compiled graph.
+2. The Tool Analyzer publishes the analyzed event and pending-event identity.
+3. The Investigation node processes that event and applies an accepted Investigation update.
+4. The subsequent Main-Agent decision receives the updated Investigation projection.
+
+Existing tests remain responsible for the already-covered NO_UPDATE, failure-preservation, Evidence-resolution, idempotency, and routing contracts; do not duplicate those cases in the new integration test unless the compiled-graph setup makes a specific assertion necessary.
+
+**Status:** Group 4's implementation and focused node/context tests remain complete as recorded in Section 20.21. The broader end-to-end verification item in Section 20.15 remains open pending this one compiled-graph integration test. No tests were run during this review, and no source or test files were changed.

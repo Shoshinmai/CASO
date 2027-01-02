@@ -4231,3 +4231,116 @@ The test should establish only the agreed path:
 Existing tests remain responsible for the already-covered NO_UPDATE, failure-preservation, Evidence-resolution, idempotency, and routing contracts; do not duplicate those cases in the new integration test unless the compiled-graph setup makes a specific assertion necessary.
 
 **Status:** Group 4's implementation and focused node/context tests remain complete as recorded in Section 20.21. The broader end-to-end verification item in Section 20.15 remains open pending this one compiled-graph integration test. No tests were run during this review, and no source or test files were changed.
+
+
+---
+
+## 20.23 Investigation Agent structured-output parsing failure — run analysis and source inspection
+
+**Status: RUN SYMPTOMS CONFIRMED; RELEVANT SOURCE INSPECTED; ROOT CAUSE NOT YET ISOLATED.**  
+**Scope:** Investigation Agent structured interpretation and its shared LLM client/parser path. This section records the January 2, 2027 run-log analysis and the saved branch source inspected afterward. No source-code or test files were modified, and no tests were run.
+
+### 20.23.1 Run evidence and symptoms
+
+The supplied run log records repeated Investigation interpretation failures after capability results for directory listing, code-intelligence inspection, and code-intelligence reading. Each reaches the same terminal parser exception:
+
+`OutputParserException: Failed to parse or heal structured output.`
+
+The run also records failed automatic healing attempts. The relevant run-log excerpts are at lines 823–858, 902–932, and 965–985 of the supplied log.
+
+At least one captured malformed-output excerpt ends partway through a JSON field. This is consistent with truncation, but the log alone does not prove whether the provider actually truncated the response or whether the logging/capture path shortened it. Preserve this as an unresolved hypothesis until the raw response and provider completion metadata are captured before parsing.
+
+The Investigation state revision remains at its initial expected revision in the failed cycles. That is consistent with proposals not being accepted; it is not, by itself, an independent cause.
+
+### 20.23.2 Saved source inspected
+
+The following saved files were inspected on `domain-expansion/knowledge-and-self-improvement-design`:
+
+- `llm/llmclient.py` — blob SHA `098457c4abfba09799577c15327e98e033f38c75`.
+- `agents/terminal/agentic_loop/investigator/investigation_agent.py` — blob SHA `e54279a4022d0cc3f6b9e605dc215fc028cd1a6a`.
+- `agents/terminal/agentic_loop/investigator/investigation_interpretation.py` — blob SHA `1f6b9eff999ddb41f6497d3a1e9a5e665dfbf857`.
+- `agents/terminal/agentic_loop/investigator/investigation_proposals.py` — blob SHA `7a1ad302a64e2b1824582469adfb7b08674407eb`.
+- `agents/terminal/prompts/investigation_agent_prompt.py` — blob SHA `dc582755b6af7f0b615cf9f04e3afeb3a0194c0e`.
+- `agents/terminal/agentic_loop/agentic_loop_nodes.py` — inspected as part of the Investigation node/error boundary.
+
+The Investigation Agent calls `call_nvidia(..., subagent=True, state_model=InvestigationInterpretationOutcome)`. The interpretation output is an envelope containing an outcome enum, non-empty reason, and optional proposal. `UPDATE_PROPOSED` requires a proposal; `NO_UPDATE` forbids one. The nested proposal includes UUID-normalized identifiers, non-empty source references, multiple nested transition models, status-dependent required fields, and `extra="forbid"` throughout the relevant proposal contracts.
+
+The event-interpretation prompt asks for one such envelope and embeds the complete serialized Investigation, analyzed event, related decision, and resolved Evidence context. The prompt also appends Pydantic format instructions in the LLM client.
+
+### 20.23.3 LLM-client findings
+
+The structured NVIDIA path currently:
+
+1. Builds separate streaming and non-streaming OmniRoute ChatOpenAI clients.
+2. Streams the complete model response through `_stream_llm_response()`.
+3. Accumulates only each chunk's `content` into `full_content`.
+4. Passes that string to `_robust_pydantic_parse_async()`.
+5. Uses the non-streaming client for two LLM healing attempts if local parsing fails.
+
+There are several concrete weaknesses in this path:
+
+**A. The streaming helper discards provider completion metadata.**  
+`_stream_llm_response()` returns only the concatenated content string. It does not preserve the final chunk's generation metadata, finish reason, usage, or any provider-specific indication that the output ended because a token limit was reached. Consequently, the structured parser cannot distinguish an ordinary completed response from a length-limited/incomplete response.
+
+**B. The current parser suppresses the diagnostic exception at every meaningful validation stage.**  
+Direct parsing, normalized parsing, JSON decoding, and candidate Pydantic validation all discard the actual exceptions. `_validate_candidate()` catches every exception and returns `None`. The final exception therefore reports only that parsing/healing failed; it does not tell us whether the failure was malformed JSON, missing fields, an invalid enum, a UUID failure, a cross-field validator rejection, or forbidden extra data. This is a confirmed observability defect and materially obstructs diagnosis.
+
+**C. The balanced JSON extractor cannot repair a genuinely truncated object.**  
+It extracts only fully balanced candidates. If generation ends mid-object, it returns no complete root candidate, after which the parser immediately escalates to LLM healing. The extractor is not inherently wrong here; it simply cannot recover omitted content.
+
+**D. Healing repeats the same large-context/large-schema problem.**  
+Both healing prompts include the original structured prompt, the complete malformed output, and the full Pydantic schema instructions. The second attempt asks for reconstruction from the same content. If the response was truncated because the output contract is too large or provider output budget is insufficient, these retries do not address that constraint and may reproduce it. They can also obscure the distinction between invalid syntax and valid JSON that violates domain validation.
+
+**E. The OmniRoute request sets a 16,384-token maximum completion budget, but this is only a configured ceiling.**  
+The source sets `max_completion_tokens=16384` as the default and passes it to ChatOpenAI as `max_tokens`. This does not prove that the provider/model actually delivered that budget, nor that the stream ended due to this limit. Current logging does not record the finish reason or response usage, so the run cannot establish the actual cause.
+
+**F. The stream path and healing path use different client invocations.**  
+The main output is generated by the streaming client with a 600-second timeout. Healing uses a separate non-streaming client with the default shorter timeout. This is not necessarily a bug, but failures in healing may represent different timeout/provider behavior. Healing exceptions are printed, but the final parse exception does not retain structured details from each attempt.
+
+### 20.23.4 What is and is not established
+
+**Confirmed:**
+- The same Investigation structured-output parser path is used for each failed interpretation call.
+- Parsing failures are converted into generic exceptions after swallowed parsing/validation errors.
+- Stream completion metadata is dropped before parsing.
+- The proposal schema is nested and contains conditional and cross-field validation.
+- Healing uses a large prompt containing the original request, full schema instructions, and malformed output.
+- The Investigation node catches the resulting exception, records a bounded runtime observation, clears the pending trigger, preserves accepted Investigation state, and allows the graph to continue.
+
+**Not yet established:**
+- That the provider truncated the JSON.
+- That the output-token limit was reached.
+- That any particular Pydantic field or validator is the failing constraint.
+- That OmniRoute model mapping caused these failures.
+- That the Investigation prompt alone is too large.
+- That a parser rewrite or schema simplification is required.
+
+The apparent partial JSON tail in the run log makes truncation plausible, but it is not sufficient evidence to claim it as the root cause.
+
+### 20.23.5 Separate semantic-quality findings from the parse defect
+
+The same run contains reasoning errors that remain independent of parser mechanics:
+
+- A directory listing explicitly marked incomplete is treated as sufficient to resolve a broad directory-coverage question.
+- A zero-symbol code-intelligence inspection is treated as more conclusive than its result warrants.
+- `main.py` is elevated from a plausible candidate to the confirmed application entry point without evidence ruling out the other runtime scripts.
+
+These are output-quality and evidence-interpretation problems. They should not be conflated with the structured-output parser defect. A syntactically valid and schema-valid proposal can still be semantically unsupported.
+
+The main agent also returns FINISH while the terminal output explicitly says the authoritative completion gate was not run and the result is partial completion. The user-facing answer nevertheless claims that all questions were resolved. This is a completion-claim consistency problem, not a parser failure. Do not change the runtime architecture to address it as part of the parsing investigation.
+
+### 20.23.6 Next investigation sequence
+
+Proceed in this order, without changing the architecture or expanding the feature scope:
+
+1. **Make parsing failures observable.** Preserve and report the last JSON decoding exception and the Pydantic validation exception for the largest extracted candidate. Distinguish empty output, malformed/incomplete JSON, valid JSON with schema errors, and parser-format noise. Do not silently suppress all candidate validation errors.
+2. **Capture the stream terminal metadata.** Retain the final generation chunk metadata and, where available, the provider finish reason and usage. Log the response character count and a bounded raw-output tail/head. Avoid logging full sensitive prompts or unbounded response bodies.
+3. **Verify provider behavior.** Check actual OmniRoute/provider finish reason and usage for one reproduced call. Only then decide whether generation truncation is present.
+4. **Inspect model-level validation failures.** Use the real Pydantic exception to identify the precise invalid/missing field or validator. Check whether the schema is imposing fields that the prompt/model frequently omit or whether conditional contracts are too demanding for one large response.
+5. **Only then choose the smallest correction.** A confirmed token-limit failure, schema-contract issue, content-normalization bug, or model/provider behavior requires a different targeted fix. Do not simplify the domain model or redesign the Investigation Agent before identifying the actual failure category.
+
+### 20.23.7 Scope guard
+
+The first code change, once agreed, should be limited to diagnostic visibility in `llm/llmclient.py` and its focused tests. Do not change the Investigation domain model, update application, Main-Agent prompt, graph topology, or memory architecture in the same patch.
+
+Source and test files must continue to be patched manually by the user. After a patch is applied, inspect the saved branch files before proceeding. Keep tests deferred until the user agrees on the verification step. No code or test files were changed and no tests were run during this inspection.

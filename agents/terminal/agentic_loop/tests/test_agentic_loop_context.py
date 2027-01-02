@@ -1,4 +1,3 @@
-
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -46,9 +45,7 @@ def test_context_excludes_taskplan_and_execution_memory_sections():
     state = {
         "task": {"goal": "Investigate database connectivity."},
         "workspace": "/workspace",
-        "active_memory": SimpleNamespace(
-            known_facts=["ACTIVE_MEMORY_SECRET"]
-        ),
+        "active_memory": SimpleNamespace(known_facts=["ACTIVE_MEMORY_SECRET"]),
         "task_plan": SimpleNamespace(
             goal="TASK_PLAN_SECRET",
         ),
@@ -62,10 +59,12 @@ def test_context_excludes_taskplan_and_execution_memory_sections():
         "plan_execution_outcome": SimpleNamespace(
             condition="PLAN_OUTCOME_SECRET",
         ),
-        "agentic_loop_recent_actions": [
-            "Inspected database configuration."
-        ],
+        "agentic_loop_recent_actions": ["Inspected database configuration."],
         "agentic_loop_investigation": _investigation(),
+        "agentic_loop_investigation_ledger": ["LIFECYCLE_LEDGER_SECRET"],
+        "agentic_loop_investigation_idempotency": {
+            "IDEMPOTENCY_REGISTRY_SECRET": "secret"
+        },
     }
 
     context = _build_loop_context(state)
@@ -83,6 +82,8 @@ def test_context_excludes_taskplan_and_execution_memory_sections():
     assert "## Current Task Plan" not in context
     assert "## Recent Execution History" not in context
     assert "## Latest Plan Execution Outcome" not in context
+    assert "LIFECYCLE_LEDGER_SECRET" not in context
+    assert "IDEMPOTENCY_REGISTRY_SECRET" not in context
 
 
 def test_investigation_projection_contains_domain_state_and_relationships():
@@ -99,10 +100,7 @@ def test_investigation_projection_contains_domain_state_and_relationships():
     assert "Revision: 3" in context
 
     assert "[IN_PROGRESS] Why is the database unavailable?" in context
-    assert (
-        "[SUPPORTED] The configured database host is unreachable."
-        in context
-    )
+    assert "[SUPPORTED] The configured database host is unreachable." in context
     assert "Related question IDs:" in context
 
 
@@ -150,9 +148,7 @@ def test_investigation_text_is_bounded():
     investigation = Investigation(
         thread_id="thread-123",
         objective=long_text,
-        questions=[
-            InvestigationQuestion(content=long_text)
-        ],
+        questions=[InvestigationQuestion(content=long_text)],
     )
 
     context = _build_loop_context(
@@ -207,7 +203,4 @@ def test_build_context_preserves_capability_and_observation_sections():
     assert context.goal == "Inspect the project."
     assert context.loop_context.startswith("## Investigation")
     assert context.available_capabilities == "No capabilities are available."
-    assert (
-        "The project directory was inspected."
-        in context.observations
-    )
+    assert "The project directory was inspected." in context.observations

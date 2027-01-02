@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from agents.terminal.agentic_loop import agentic_loop_nodes
+from agents.terminal.agentic_loop.agentic_loop_context import build_agentic_loop_context
 from agents.terminal.agentic_loop.agentic_loop_models import (
     AgenticLoopAction,
     AgenticLoopDecision,
@@ -449,3 +450,89 @@ def test_runtime_graph_routes_through_investigation_node():
         "agentic_loop_terminal",
         "__end__",
     ) in edges
+
+
+@pytest.mark.asyncio
+async def test_accepted_investigation_update_reaches_next_decision_context(
+    monkeypatch,
+):
+    state, _, analyzed_event = _state()
+    proposal = _proposal(analyzed_event.event_id)
+
+    monkeypatch.setattr(
+        agentic_loop_nodes,
+        "get_workspace_evidence_store",
+        lambda workspace: FakeEvidenceStore(),
+    )
+
+    async def fake_interpret(context, *, model):
+        return InvestigationInterpretationOutcome(
+            outcome=InvestigationInterpretationStatus.UPDATE_PROPOSED,
+            reason="The observation warrants an additional question.",
+            proposal=proposal,
+        )
+
+    monkeypatch.setattr(
+        agentic_loop_nodes,
+        "interpret_investigation_event",
+        fake_interpret,
+    )
+
+    investigation_result = await agentic_loop_nodes.agentic_loop_investigation_node(
+        state
+    )
+
+    assert investigation_result["agentic_loop_pending_analyzed_event_id"] is None
+
+    # Simulate LangGraph applying the Investigation node's state update.
+    next_state = {
+        **state,
+        **investigation_result,
+    }
+
+    captured = {}
+
+    async def fake_decide_next_action(
+        decision_state,
+        *,
+        observations,
+        capabilities,
+        goal,
+        critic_feedback,
+        model,
+    ):
+        captured["state"] = decision_state
+        captured["context"] = build_agentic_loop_context(
+            state=decision_state,
+            observations=observations,
+            capabilities=capabilities,
+            goal=goal,
+        )
+
+        return AgenticLoopDecision(
+            action=AgenticLoopAction.FINISH,
+            rationale="The updated Investigation is available.",
+        )
+
+    monkeypatch.setattr(
+        agentic_loop_nodes,
+        "decide_next_action",
+        fake_decide_next_action,
+    )
+
+    next_state["task"]["goal"] = "Investigate database connectivity."
+
+    await agentic_loop_nodes.agentic_loop_decision_node(next_state)
+
+    context = captured["context"]
+
+    assert "## Investigation" in context.loop_context
+    assert "Revision: 1" in context.loop_context
+    assert "Which database host is configured?" in context.loop_context
+
+    assert "agentic_loop_pending_analyzed_event_id" in captured["state"]
+    assert captured["state"]["agentic_loop_pending_analyzed_event_id"] is None
+
+    # Internal lifecycle bookkeeping must not enter the prompt projection.
+    assert "agentic_loop_investigation_ledger" not in context.loop_context
+    assert "agentic_loop_investigation_idempotency" not in context.loop_context

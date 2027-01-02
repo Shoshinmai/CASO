@@ -4134,3 +4134,60 @@ Verify that:
 - The capability-result → Tool Analyzer → Investigation → Main-Agent Decision cycle behaves as agreed.
 
 No source or test files were changed by this report amendment. The implementation remains limited to the existing invocation-scoped LangGraph Agentic Loop.
+
+
+---
+
+## 20.21 Group 4 completion — Main-Agent Investigation context and handoff verification
+
+**Status: GROUP 4 IMPLEMENTED; SAVED SOURCE REVIEWED; USER-REPORTED FOCUSED TESTS PASS.**
+
+The user reports that both focused Group 4 test files pass after correcting the integration test fixture to provide the task goal through the top-level `state["goal"]` field expected by the existing `_goal()` helper.
+
+The saved Group 4 implementation was reviewed in the target branch:
+
+- `agents/terminal/agentic_loop/agentic_loop_context.py`
+- `agents/terminal/agentic_loop/tests/test_agentic_loop_context.py`
+- `agents/terminal/agentic_loop/tests/test_agentic_loop_investigation.py`
+- `agents/terminal/agentic_loop/agentic_loop_nodes.py`
+- `agents/terminal/runtime_graph.py`
+
+### 20.21.1 Patch 4.1 — Context projection
+
+The Main-Agent context builder now removes the following TaskPlan-oriented sections:
+
+1. Active Task Memory.
+2. Current Task Plan.
+3. Recent Execution History.
+4. Latest Plan Execution Outcome.
+
+The builder adds a bounded deterministic Investigation projection containing the Investigation objective, status and revision, bounded Question and Finding entries, and the relevant relationship IDs. The existing workspace, recent-action, runtime-situation, capability, and observation context remains in place.
+
+The projection does not read or render the Investigation lifecycle ledger or idempotency registry. The implementation uses explicit limits for the number of Questions and Findings, rendered text length, and relationship IDs.
+
+The removal of Latest Plan Execution Outcome is part of the same context-boundary decision: it is TaskPlan execution output and does not belong in the isolated Agentic Loop's Main-Agent context. It must not be reintroduced as a substitute for Investigation state.
+
+### 20.21.2 Patch 4.2 — Accepted update reaches the next decision
+
+The added integration test exercises the following sequence:
+
+1. The Investigation node receives the pending analyzed event and accepts an Investigation update.
+2. The test applies the node's returned state update to the state, simulating LangGraph's state merge.
+3. The Main-Agent decision node is invoked with that merged state.
+4. The decision operation is mocked, and the test captures the context built for that decision.
+5. Assertions verify that the next decision context contains the updated Investigation revision and newly accepted Question, while lifecycle ledger and idempotency registry data remain absent from the prompt projection.
+
+The first test run exposed a test-fixture mismatch, not a production-code defect. The existing `_goal()` helper reads an object-style task goal and otherwise falls back to the top-level `state["goal"]`; it does not read `state["task"]["goal"]` when task is a dictionary. The fixture was corrected to set the top-level goal. No production change was required.
+
+This is a node-to-node integration test with a simulated LangGraph state merge, not a full compiled-graph execution with a real LLM. That scope is sufficient for the specific state-handoff/context-projection contract. Existing tests separately cover NO_UPDATE, handled failure preservation, and graph routing; duplicating those cases in this handoff test is not required.
+
+### 20.21.3 Verification and conclusion
+
+The user reports that both focused test files pass:
+
+- `agents/terminal/agentic_loop/tests/test_agentic_loop_investigation.py`
+- `agents/terminal/agentic_loop/tests/test_agentic_loop_context.py`
+
+The tests were not independently executed in this review environment. This report records the user's test result and does not claim independent execution.
+
+**Group 4 conclusion:** the agreed context-boundary and accepted-update handoff requirements are implemented and the user reports the focused tests pass. Group 4 is complete. Do not expand this scope with a new execution-history mechanism, TaskPlan-derived context, or additional speculative memory projection. The next work should follow the separately agreed implementation order; Group 4 does not authorize reopening the broader runtime architecture.

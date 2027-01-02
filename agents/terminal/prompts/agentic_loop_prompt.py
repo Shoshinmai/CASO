@@ -485,6 +485,12 @@ Distinguish between:
 - Inferences drawn from available facts and findings.
 - Information that remains unknown or unverified.
 
+The Investigation projection is bounded and may omit additional
+Questions or Findings. If omitted entries are reported, do not
+assume that the displayed entries represent the complete
+Investigation. Base decisions on the available projection and
+observations without inventing details about omitted entries.
+
 Do not present assumptions or unsupported inferences as established
 facts.
 

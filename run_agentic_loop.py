@@ -27,11 +27,10 @@ async def main() -> None:
 
     initial_state = {
         # "goal": """Check which process is currently listening on port 8080, identify its PID, and tell me the full command that started it.""",
-        "goal": """
-setup a project at the current location in python.
-""",
-        # "goal": """Inspect the current project directory,identify the main application entry point,
-        #            and explain what it does. Use the available capabilities to gather evidence before responding.""",
+#         "goal": """
+# setup a project at the current location in python.
+# """,
+        "goal": """Inspect the current project directory,identify the main application entry point and explain what it does.""",
         "workspace": os.getcwd(),
         "messages": [],
     }
